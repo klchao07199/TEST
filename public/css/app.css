@@ -91,7 +91,7 @@ select { padding: 10px; border-radius: 10px; background: #1e293b; color: var(--t
 #aheadList { margin-top: 6px; font-size: 13px; }
 #aheadList div { padding: 3px 0; border-top: 1px dashed var(--line); }
 
-#toast { position: fixed; z-index: 1200; left: 50%; transform: translateX(-50%); bottom: 50vh; background: #000c; padding: 8px 14px;
+#toast { position: fixed; z-index: 1200; left: 50%; transform: translateX(-50%); top: calc(var(--top-h, 170px) + 8px); background: #000c; padding: 8px 14px;
   border-radius: 10px; font-size: 14px; max-width: 90%; }
 
 .cam-icon { font-size: 20px; text-shadow: 0 0 3px #fff; }
@@ -138,3 +138,7 @@ body.picking #sheet, body.picking #weather, body.picking #chips, body.picking #r
 
 .hovopt { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cbd5e1; margin: 6px 0 2px; }
 .hovopt input { width: 20px; height: 20px; }
+
+/* 導航中自己的位置：黃色箭頭 */
+.me-nav { width: 40px; height: 40px; transition: transform .4s ease; filter: drop-shadow(0 1px 3px rgba(0,0,0,.6)); }
+#recenterBtn { position: fixed; z-index: 1100; right: 12px; bottom: calc(38vh + 12px); box-shadow: 0 2px 8px rgba(0,0,0,.5); }

@@ -48,7 +48,19 @@ const layers = {
   overlay: L.layerGroup().addTo(map),
   cams: L.layerGroup().addTo(map),
 };
-const meMarker = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="me-icon"></div>', iconSize: [22, 22] }) });
+const DOT_ICON = L.divIcon({ className: '', html: '<div class="me-icon"></div>', iconSize: [22, 22] });
+// 導航中：黃色箭頭（指向行進方向），跟藍色路線明顯區隔
+const NAV_ICON = L.divIcon({
+  className: '',
+  html: '<div class="me-nav"><svg viewBox="0 0 40 40" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#0f172a" fill-opacity=".55"/><path d="M20 5 L31 32 L20 26 L9 32 Z" fill="#facc15" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/></svg></div>',
+  iconSize: [40, 40],
+});
+const meMarker = L.marker([0, 0], { icon: DOT_ICON, zIndexOffset: 1000, interactive: false });
+/** 箭頭轉向行進方向（度，0 = 北） */
+function setMeHeading(deg) {
+  const el = meMarker.getElement()?.querySelector('.me-nav');
+  if (el && Number.isFinite(deg)) el.style.transform = `rotate(${Math.round(deg)}deg)`;
+}
 let destMarker = null;
 const ll = (p) => [p[1], p[0]];
 
@@ -680,9 +692,17 @@ async function startNav(sim) {
   $('top').querySelectorAll('.row, #results').forEach((el) => (el.hidden = true));
   speak(`開始導航，全程${fmtDist(S.active.raw.distance)}，約${fmtDur(S.active.trafficDuration)}。已避開巷弄。`);
   S.nav.trafficTimer = setInterval(trafficTick, sim ? CONFIG.trafficRefreshMs / Number($('simSpeed').value) : CONFIG.trafficRefreshMs);
-  if (sim) S.nav.sim.start();
-  else if (S.pos) onPosition(S.pos, S.speedKmh);
-  map.setZoom(16);
+  meMarker.setIcon(NAV_ICON);
+  S.nav.follow = true;
+  if (sim) {
+    S.nav.sim.start();
+    const p0 = S.active.index.coords[0];
+    meMarker.setLatLng(ll(p0)).addTo(map);
+    onPosition(p0, 0);
+  } else if (S.pos) {
+    meMarker.setLatLng(ll(S.pos)).addTo(map);
+    onPosition(S.pos, S.speedKmh);
+  }
   keepAwake();
 }
 
@@ -709,6 +729,9 @@ function stopNav() {
   S.nav.sim?.stop();
   S.nav.wakeLock?.release?.();
   S.nav = null;
+  meMarker.setIcon(DOT_ICON);
+  if (S.pos) meMarker.setLatLng(ll(S.pos));
+  $('recenterBtn').hidden = true;
   speechSynthesis?.cancel();
   $('planView').hidden = false;
   $('navView').hidden = true;
@@ -719,6 +742,19 @@ function stopNav() {
   drawRoutes(true);
   updateButtons();
 }
+
+// 手動拖動地圖 → 暫停跟隨，顯示「回到我的位置」
+map.on('dragstart', () => {
+  if (!S.nav) return;
+  S.nav.follow = false;
+  $('recenterBtn').hidden = false;
+});
+$('recenterBtn').onclick = () => {
+  if (!S.nav) return;
+  S.nav.follow = true;
+  $('recenterBtn').hidden = true;
+  map.setView(meMarker.getLatLng(), Math.max(map.getZoom(), 16));
+};
 
 $('navBtn').onclick = () => startNav(false);
 $('simBtn').onclick = () => startNav(true);
@@ -784,8 +820,19 @@ function onPosition(p, speedKmh) {
     n.seg = pr.seg;
     n.along = Math.max(n.along, pr.along);
   }
-  if (!n.sim) map.panTo(ll(p));
-  else map.panTo(ll(p), { animate: false });
+  // 箭頭方向：在路線上用路線方向（比 GPS 方向穩定），偏離時用 GPS 方向
+  setMeHeading(pr.dist <= CONFIG.offRouteMeters ? bearingAtAlong(r.index, n.along) : S.heading);
+  // 地圖跟著你走；第一次放大到街道等級。你手動拖地圖時暫停跟隨，按「回到我的位置」再恢復
+  if (!n.zoomed) {
+    n.zoomed = true;
+    // 規劃完的縮放動畫可能還沒跑完：等它結束再放大，免得又被拉回全程畫面
+    const go = () => map.setView(meMarker.getLatLng(), 17, { animate: false }); // 用動畫結束當下的位置
+    if (map._animatingZoom) map.once('zoomend', go);
+    else go();
+  } else if (n.follow !== false) {
+    if (!n.sim) map.panTo(ll(p));
+    else map.panTo(ll(p), { animate: false });
+  }
 
   // 剩餘
   const remDist = r.index.length - n.along;
