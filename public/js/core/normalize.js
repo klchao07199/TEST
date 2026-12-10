@@ -1,5 +1,5 @@
 // 把交通部 MOTC 2.0 標準資料（高公局 XML 或 TDX JSON，欄位相同）整理成前端使用的精簡格式
-import { parseDirection } from '../public/js/core/geo.js';
+import { parseDirection } from './geo.js';
 
 const listOf = (data, key) => (Array.isArray(data) ? data : data?.[key] || []);
 

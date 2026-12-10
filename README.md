@@ -74,6 +74,28 @@ tailscale serve --bg 8080
 - iPhone 連著 CarPlay 或藍牙時，語音會從汽車喇叭播出。
 - 這是網頁，**無法顯示在 CarPlay 螢幕上**。CarPlay 只能顯示 Apple 核准的原生 App。
 
+## Cloudflare 版（免費，不用自己開電腦）
+
+程式放在 Cloudflare Workers 免費方案上，iPhone 用 Safari 打開網址、加入主畫面即可。
+
+和電腦伺服器版的差別：
+
+| 項目 | 電腦伺服器版 | Cloudflare 版 |
+|---|---|---|
+| 需要一直開著的電腦 | 要 | 不用 |
+| 國道／省道即時路況 | 伺服器解析 | Cloudflare 只轉送原檔，手機背景解析 |
+| 每分鐘記錄歷史路況（45 分鐘以後的預測） | 有 | 沒有（改用即時趨勢） |
+| 個人行車紀錄學習 | 存在伺服器 | 存在手機上 |
+| 政府測速 CSV | 可放 data/ | 只用 OpenStreetMap 測速資料 |
+
+部署（需要 Cloudflare 帳號與「Edit Cloudflare Workers」API 金鑰）：
+
+```bash
+npx wrangler deploy
+```
+
+設定檔：`wrangler.toml`；後端程式：`cloudflare/worker.js`。
+
 ## 調整數字
 
 設定都在 `public/js/config.js`：

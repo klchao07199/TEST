@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseXML, rootContent } from '../lib/xml.js';
-import { normalizeVDs, normalizeETag, normalizeCCTV } from '../lib/normalize.js';
+import { parseXML, rootContent } from '../public/js/core/xml.js';
+import { normalizeVDs, normalizeETag, normalizeCCTV } from '../public/js/core/normalize.js';
 import { parseCSV, normalizeCameraRecords } from '../lib/cameras.js';
 import { HistoryStore } from '../lib/history.js';
 

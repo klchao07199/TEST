@@ -1,0 +1,13 @@
+# Cloudflare Workers 設定（免費方案）
+name = "f14"
+main = "cloudflare/worker.js"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# OSM 隧道／測速查詢快取（KV，免費）；部署腳本會自動建立並填入 id
+# [[kv_namespaces]]
+# binding = "F14_KV"
+# id = ""

@@ -228,3 +228,17 @@ test('個人行車紀錄：格子鍵值、沿路線比對、不觸發即時警�
   const d = predictedDurations(idx, segDur, m);
   assert.ok(d.reduce((a, b) => a + b, 0) > segDur.reduce((a, b) => a + b, 0) + 60); // 但會拉長行車時間
 });
+
+test('手機端行車紀錄（Cloudflare 版）：記錄、範圍查詢、存回', async () => {
+  const { LocalTraceStore, cellKey } = await import('../public/js/core/trace.js');
+  const mem = new Map();
+  const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const s = new LocalTraceStore(storage);
+  const k = cellKey(120.68, 24.15, 0);
+  const t = Date.UTC(2026, 11, 7, 9, 10); // 台北 17:10
+  s.addSamples([{ k, v: 20, t }, { k, v: 30, t: t + 60_000 }, { k: 'bad', v: 5, t }]);
+  const hist = s.query([120, 24, 121, 25], t);
+  assert.deepEqual(hist.get(k), [25, null, null, null, null, null]);
+  assert.equal(s.query([121, 24, 122, 25], t).size, 0);
+  assert.equal(new LocalTraceStore(storage).size, 1); // 重開 App 仍在
+});

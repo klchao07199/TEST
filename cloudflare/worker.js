@@ -1,0 +1,71 @@
+// F14 導航：Cloudflare Workers 版後端（免費方案）
+//   - 靜態網頁由 Cloudflare 直接提供（public/）
+//   - /raw/...：轉送交通部公開 XML 原檔（不解析，手機自己解析；免費方案 CPU 時間很短）
+//   - /api/osm：轉送 OpenStreetMap 隧道與測速查詢，存 7 天（有設定 KV 時）
+//   - /api/status：告訴手機目前是 Cloudflare 版
+
+import { overpassQuery } from '../public/js/core/osm.js';
+
+const RAW = {
+  fw: { base: 'https://tisvcloud.freeway.gov.tw/history/motc20/', files: ['VD.xml', 'VDLive.xml', 'ETag.xml', 'ETagPair.xml', 'ETagPairLive.xml', 'CCTV.xml'] },
+  thb: {
+    base: 'https://thbapp.thb.gov.tw/opendata/',
+    files: ['vd/info/VDList.xml', 'vd/one/VDLiveList.xml', 'etag/info/ETagList.xml', 'etag/info/ETagPairList.xml', 'etagpair/five/ETagPairLive.xml'],
+  },
+  thbcctv: { base: 'https://cctv-maintain.thb.gov.tw/', files: ['opendataCCTVs.xml'] },
+};
+const OVERPASS = 'https://overpass-api.de/api/interpreter';
+const OSM_TTL = 7 * 86400_000;
+
+const json = (obj, status = 200) =>
+  new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+
+async function raw(src, path) {
+  const s = RAW[src];
+  if (!s || !s.files.includes(path)) return json({ error: 'not found' }, 404);
+  const ttl = path.includes('Live') ? 60 : 3600;
+  const r = await fetch(s.base + path, { headers: { 'user-agent': 'f14-navigation' }, cf: { cacheTtl: ttl, cacheEverything: true } });
+  if (!r.ok) return json({ error: `上游回應 ${r.status}` }, 502);
+  return new Response(r.body, { headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': `public, max-age=${Math.min(ttl, 60)}` } });
+}
+
+async function osm(url, env) {
+  const b = (url.searchParams.get('bbox') || '').split(',').map(Number);
+  if (b.length !== 4 || !b.every(Number.isFinite)) return json({ error: 'bbox=minLon,minLat,maxLon,maxLat' }, 400);
+  const key = 'osm:' + b.map((v) => v.toFixed(2)).join(',');
+  const kv = env.F14_KV;
+  const cached = kv ? await kv.getWithMetadata(key) : null;
+  const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+  if (cached?.value && Date.now() - (cached.metadata?.t || 0) < OSM_TTL) return new Response(cached.value, { headers });
+  try {
+    const r = await fetch(OVERPASS, {
+      method: 'POST',
+      body: 'data=' + encodeURIComponent(overpassQuery(b)),
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'f14-navigation' },
+    });
+    if (!r.ok) throw new Error(`Overpass ${r.status}`);
+    const text = await r.text();
+    if (kv) await kv.put(key, text, { metadata: { t: Date.now() } }).catch(() => {});
+    return new Response(text, { headers });
+  } catch (e) {
+    if (cached?.value) return new Response(cached.value, { headers }); // 暫時連不上：沿用舊資料
+    return json({ error: String(e.message || e) }, 502);
+  }
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const p = url.pathname;
+    try {
+      if (p === '/api/status') return json({ edge: true, source: '高速公路局 + 公路局', live: true, cameras: 0 });
+      if (p === '/api/osm') return await osm(url, env);
+      const m = /^\/raw\/(fw|thb|thbcctv)\/(.+)$/.exec(p);
+      if (m) return await raw(m[1], m[2]);
+      if (p.startsWith('/api/')) return json({ error: 'Cloudflare 版不提供此功能' }, 404);
+      return env.ASSETS.fetch(req);
+    } catch (e) {
+      return json({ error: String(e.message || e) }, 502);
+    }
+  },
+};

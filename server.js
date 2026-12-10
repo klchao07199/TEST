@@ -8,7 +8,7 @@ import http from 'node:http';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inBBox } from './lib/normalize.js';
+import { inBBox } from './public/js/core/normalize.js';
 import { loadCameraFiles } from './lib/cameras.js';
 import { createSource } from './lib/sources.js';
 import { HistoryStore, linkAvg } from './lib/history.js';

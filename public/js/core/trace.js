@@ -1,6 +1,7 @@
 // 個人行車紀錄：把每次開車的實際車速，依「約 200 公尺一格 + 行車方向」累積。
 // 沒有政府偵測器的市區道路，靠這份資料學習「什麼時段常塞」。資料只存在自己的伺服器。
 import { pointAtAlong, bearingAtAlong } from './geo.js';
+import { taipeiSlot } from './predict.js';
 
 export const CELL_DEG = 0.002; // 約 200 m
 const DIRS = 8; // 方向分 8 格（每格 45°）
@@ -71,4 +72,64 @@ export function traceMatches(index, cells, step = 100) {
     });
   }
   return out;
+}
+
+/**
+ * 存在手機上的行車紀錄（Cloudflare 版使用）：只記有資料的時段，省空間。
+ * 規則同伺服器版：同星期、同 30 分鐘時段，指數移動平均（最多 20 筆權重）。
+ * data: { key: { 時段編號: [平均車速, 筆數] } }
+ */
+export class LocalTraceStore {
+  constructor(storage, name = 'f14-trace') {
+    this.storage = storage;
+    this.name = name;
+    try {
+      this.data = JSON.parse(storage?.getItem(name) || '{}') || {};
+    } catch {
+      this.data = {};
+    }
+  }
+  record(key, speed, ms = Date.now()) {
+    if (!parseCellKey(key) || !(speed > 0 && speed < 160)) return;
+    const { dow, slot, slotsPerDay } = taipeiSlot(ms);
+    const i = dow * slotsPerDay + slot;
+    const cell = (this.data[key] ||= {});
+    const [s, n] = cell[i] || [0, 0];
+    const w = Math.min(n + 1, 20);
+    cell[i] = [Math.round((n ? s + (speed - s) / w : speed) * 10) / 10, Math.min(n + 1, 65535)];
+  }
+  /** samples: [{ k, v, t }]（TraceRecorder.drain() 的結果） */
+  addSamples(samples) {
+    for (const r of samples) if (typeof r?.k === 'string' && Number.isFinite(r.v) && Number.isFinite(r.t)) this.record(r.k, Math.max(1, r.v), r.t);
+    this.save();
+  }
+  save() {
+    try {
+      this.storage?.setItem(this.name, JSON.stringify(this.data));
+    } catch {
+      /* 手機空間不足：略過 */
+    }
+  }
+  /** 範圍內各格「從現在起 count 個時段」的歷史車速 → Map(key -> hist) */
+  query(bbox, ms = Date.now(), count = 6, minSamples = 2) {
+    const [minX, minY, maxX, maxY] = bbox;
+    const { dow, slot, slotsPerDay } = taipeiSlot(ms);
+    const total = 7 * slotsPerDay;
+    const start = dow * slotsPerDay + slot;
+    const out = new Map();
+    for (const [k, cell] of Object.entries(this.data)) {
+      const p = parseCellKey(k);
+      if (!p || p.lon < minX || p.lon > maxX || p.lat < minY || p.lat > maxY) continue;
+      const hist = [];
+      for (let j = 0; j < count; j++) {
+        const c = cell[(start + j) % total];
+        hist.push(c && c[1] >= minSamples ? Math.round(c[0]) : null);
+      }
+      if (hist.some((x) => x !== null)) out.set(k, hist);
+    }
+    return out;
+  }
+  get size() {
+    return Object.keys(this.data).length;
+  }
 }

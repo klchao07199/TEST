@@ -2,6 +2,42 @@
 import { CONFIG } from '../config.js';
 import { describeWeather, drivingHint } from '../core/weather-codes.js';
 import { overpassQuery, parseOverpass } from '../core/osm.js';
+import { LocalTraceStore } from '../core/trace.js';
+
+// ---------- 執行模式 ----------
+// 伺服器版（Node）：路況由伺服器整理好再給手機。
+// Cloudflare 版：Cloudflare 只轉送原始檔案，手機自己在背景執行緒解析；行車紀錄存在手機上。
+let edge = null; // null = 尚未確認
+let statusPromise = null;
+let edgeWorker = null;
+let edgeSeq = 0;
+const edgeWaiting = new Map();
+let localTrace = null;
+
+function edgeCall(op, bbox) {
+  if (!edgeWorker) {
+    edgeWorker = new Worker(new URL('./edge-worker.js', import.meta.url), { type: 'module' });
+    edgeWorker.onmessage = (e) => {
+      const w = edgeWaiting.get(e.data.id);
+      if (!w) return;
+      edgeWaiting.delete(e.data.id);
+      e.data.ok ? w.resolve(e.data.value) : w.reject(new Error(e.data.error));
+    };
+  }
+  const id = ++edgeSeq;
+  return new Promise((resolve, reject) => {
+    edgeWaiting.set(id, { resolve, reject });
+    edgeWorker.postMessage({ id, op, bbox });
+  });
+}
+async function isEdge() {
+  if (edge === null) await fetchStatus();
+  return edge === true;
+}
+function traceStore() {
+  if (!localTrace) localTrace = new LocalTraceStore(globalThis.localStorage);
+  return localTrace;
+}
 
 async function getJSON(url, opt = {}) {
   const ctl = new AbortController();
@@ -94,7 +130,8 @@ export async function fetchWeather([lon, lat], atTime) {
 // 先經由本專案伺服器（有快取、避開瀏覽器跨網域限制），失敗才直接查 Overpass
 export async function fetchOsmFeatures(bbox) {
   try {
-    return await getJSON(`/api/osm?bbox=${bbox.map((v) => v.toFixed(4)).join(',')}`, { timeout: 40000 });
+    const j = await getJSON(`/api/osm?bbox=${bbox.map((v) => v.toFixed(4)).join(',')}`, { timeout: 40000 });
+    return j.elements ? parseOverpass(j) : j; // Cloudflare 版回傳 Overpass 原始資料
   } catch {
     const j = await getJSON(CONFIG.overpassUrl, {
       method: 'POST',
@@ -107,23 +144,33 @@ export async function fetchOsmFeatures(bbox) {
 }
 
 // ---------- 後端：國道即時車流、ETC、CCTV、事件、政府測速資料 ----------
-export async function fetchStatus() {
-  try {
-    return await getJSON('/api/status', { timeout: 8000 });
-  } catch {
-    return { live: false, cameras: 0, offline: true };
+export function fetchStatus() {
+  // Cloudflare 版確認一次就好；伺服器版每次都重新讀取健康狀態
+  if (!statusPromise || edge === false) {
+    statusPromise = getJSON('/api/status', { timeout: 8000 })
+      .then((st) => {
+        edge = Boolean(st.edge);
+        return st;
+      })
+      .catch(() => {
+        statusPromise = null;
+        return { live: false, cameras: 0, offline: true };
+      });
   }
+  return statusPromise.then((st) => (st.edge ? { ...st, live: true } : st));
 }
 
 const bboxParam = (b) => b.map((v) => v.toFixed(5)).join(',');
 
 export async function fetchVDs(bbox) {
+  if (await isEdge()) return edgeCall('vd', bbox);
   const j = await getJSON(`${CONFIG.vdApi}?bbox=${bboxParam(bbox)}`, { timeout: 20000 });
   return j.vds || [];
 }
 
 export async function fetchETag(bbox) {
   try {
+    if (await isEdge()) return await edgeCall('etag', bbox);
     const j = await getJSON(`/api/etag?bbox=${bboxParam(bbox)}`, { timeout: 20000 });
     return j.segments || [];
   } catch {
@@ -133,6 +180,7 @@ export async function fetchETag(bbox) {
 
 export async function fetchCCTV(bbox) {
   try {
+    if (await isEdge()) return await edgeCall('cctv', bbox);
     const j = await getJSON(`/api/cctv?bbox=${bboxParam(bbox)}`, { timeout: 20000 });
     return j.cctv || [];
   } catch {
@@ -142,6 +190,7 @@ export async function fetchCCTV(bbox) {
 
 export async function fetchIncidents(bbox) {
   try {
+    if (await isEdge()) return []; // 事件資料需 TDX 金鑰，Cloudflare 版不提供
     const j = await getJSON(`/api/incidents?bbox=${bboxParam(bbox)}`, { timeout: 15000 });
     return j.incidents || [];
   } catch {
@@ -152,6 +201,7 @@ export async function fetchIncidents(bbox) {
 /** 個人行車紀錄：讀取路線範圍內的歷史格子 → Map(key -> hist) */
 export async function fetchTrace(bbox) {
   try {
+    if (await isEdge()) return traceStore().query(bbox);
     const j = await getJSON(`/api/trace?bbox=${bboxParam(bbox)}`, { timeout: 15000 });
     return new Map((j.cells || []).map((c) => [c.k, c.hist]));
   } catch {
@@ -162,11 +212,13 @@ export async function fetchTrace(bbox) {
 /** 個人行車紀錄：上傳（失敗就丟掉，不影響導航） */
 export function postTrace(samples) {
   if (!samples.length) return;
+  if (edge === true) return traceStore().addSamples(samples);
   fetch('/api/trace', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(samples), keepalive: true }).catch(() => {});
 }
 
 export async function fetchGovCameras(bbox) {
   try {
+    if (await isEdge()) return []; // 測速改用 OpenStreetMap 資料
     const j = await getJSON(`/api/cameras?bbox=${bboxParam(bbox)}`, { timeout: 10000 });
     return j.cameras || [];
   } catch {

@@ -1,6 +1,6 @@
 // F14 App 外殼快取：程式檔案存在手機上，開啟更快、網路不穩時也能打開。
 // 路況、路線、天氣等即時資料一律走網路，不快取。
-const VERSION = 'f14-v1';
+const VERSION = 'f14-v2';
 const SHELL = [
   '/',
   '/index.html',
@@ -16,14 +16,18 @@ const SHELL = [
   '/js/core/camera.js',
   '/js/core/geo.js',
   '/js/core/instructions.js',
+  '/js/core/motc-source.js',
+  '/js/core/normalize.js',
   '/js/core/osm.js',
   '/js/core/predict.js',
   '/js/core/trace.js',
   '/js/core/traffic.js',
   '/js/core/tunnel.js',
   '/js/core/weather-codes.js',
+  '/js/core/xml.js',
   '/js/services/api.js',
   '/js/services/demo.js',
+  '/js/services/edge-worker.js',
   '/js/services/planner.js',
 ];
 
@@ -39,7 +43,7 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/raw/')) return;
   // 先用網路（拿到最新版），網路失敗才用手機上的快取
   e.respondWith(
     fetch(e.request)
