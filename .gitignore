@@ -4,3 +4,4 @@ data/history.json.tmp
 data/trace.json
 data/trace.json.tmp
 data/osm-cache.json
+.wrangler/
