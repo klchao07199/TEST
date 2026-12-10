@@ -250,3 +250,33 @@ test('Cloudflare 後端的 Overpass 查詢與前端一致', async () => {
   const fn = new Function(`${src.match(/function overpassQuery[\s\S]*?\n}\n/)[0]}; return overpassQuery;`)();
   assert.equal(fn([120, 23, 121, 24]), overpassQuery([120, 23, 121, 24]));
 });
+
+test('路線摘要：列出主要國道、省道', async () => {
+  const { routeSummary, roadLabel } = await import('../public/js/core/roads.js');
+  assert.equal(roadLabel('1', '中山高速公路'), '國1');
+  assert.equal(roadLabel('9; 9丁', '蘇花路二段'), '台9');
+  assert.equal(roadLabel('', '文心路'), '文心路');
+  const raw = {
+    distance: 150000,
+    legs: [{ steps: [
+      { ref: '', name: '文心路', distance: 2000 },
+      { ref: '1', name: '中山高速公路', distance: 73000 },
+      { ref: '', name: '匝道', distance: 500 },
+      { ref: '3', name: '福爾摩沙高速公路', distance: 64000 },
+      { ref: '', name: '基隆路', distance: 4000 },
+    ] }],
+  };
+  assert.equal(routeSummary(raw), '國1 73 km → 國3 64 km → 基隆路 4 km');
+});
+
+test('天氣第四項：依情況挑最該注意的事', async () => {
+  const { weatherExtra } = await import('../public/js/services/api.js');
+  const base = { code: 1, temp: 20, feels: 20, rain: 0, gust: 10, visibility: 20000, isDay: 1, soonProb: 10, soonText: '2 小時內' };
+  assert.match(weatherExtra({ ...base, code: 95 }).text, /雷雨/);
+  assert.match(weatherExtra({ ...base, visibility: 400 }).text, /起霧/);
+  assert.match(weatherExtra({ ...base, gust: 62 }).text, /陣風 62/);
+  assert.match(weatherExtra({ ...base, soonProb: 80 }).text, /2 小時內可能下雨/);
+  assert.match(weatherExtra({ ...base, isDay: 0 }, 'dest').text, /抵達時天已黑/);
+  assert.equal(weatherExtra(base).text, '能見度 10+ km');
+  assert.equal(weatherExtra(base).warn, false);
+});

@@ -1,5 +1,6 @@
 // 路線規劃器：取得候選路線 → 剔除巷弄 → 套用即時路況 → 找出最快路線
 // 也負責「繞過壅塞」：在壅塞點兩側加中繼點，逼出不同路線。
+import { routeRoads } from '../core/roads.js';
 import { buildRouteIndex, setDurations, bearingAtAlong, pointAtAlong, offsetPoint, timeAtAlong } from '../core/geo.js';
 import { analyzeAlleys } from '../core/alley.js';
 import { matchVDsToRoute, congestionZones, markForming, matchIncidents, divergenceAlong, matchETagSegments } from '../core/traffic.js';
@@ -49,17 +50,32 @@ export function evaluate(r, ctx = {}, currentAlong = 0) {
   return r;
 }
 
-const routeKey = (r) => `${Math.round(r.raw.distance / 50)}:${Math.round(r.raw.duration / 30)}`;
+// 去除重複路線：走的道路順序相同、距離相差 2 公里內，就算同一條（只是中繼點不同、差幾十公尺）
+const routeKey = (r) =>
+  `${r.alley.valid ? 1 : 0}:${routeRoads(r.raw, { minKm: 3 }).map((p) => p.label).join('>')}:${Math.round(r.raw.distance / 2000)}`;
 
 /**
  * 取得並排序候選路線。
  * deps: { fetchRoutes(points, opt) }
  * 回傳 { routes: [...含 valid / trafficDuration], best }
  */
-export async function planRoutes(origin, dest, ctx, deps) {
+export async function planRoutes(origin, dest, ctx, deps, { vias = [] } = {}) {
   const raw = await deps.fetchRoutes([origin, dest], { alternatives: 3 });
   let routes = raw.map(wrapRoute);
   routes.forEach((r) => evaluate(r, ctx));
+  // 使用者指定的經過點（例如要走某條國道或替代道路）：另外算一條，跟一般路線並列比較
+  if (vias.length) {
+    try {
+      const v = await deps.fetchRoutes([origin, ...vias, dest], { alternatives: 0 });
+      if (v?.[0]) {
+        const r = evaluate(wrapRoute(v[0]), ctx);
+        r.via = true;
+        routes.push(r);
+      }
+    } catch {
+      /* 經過點無法到達：只顯示一般路線 */
+    }
+  }
   // 最快的路線因為經過巷弄被排除（或全部都經過巷弄）→ 在巷弄周圍加中繼點，逼路線改走大路
   const bestValid = routes.filter((r) => r.alley.valid).sort((a, b) => a.trafficDuration - b.trafficDuration)[0];
   const fastestBad = routes.filter((r) => !r.alley.valid).sort((a, b) => a.trafficDuration - b.trafficDuration)[0];
@@ -72,11 +88,14 @@ export async function planRoutes(origin, dest, ctx, deps) {
     const detours = await detourCandidates(first, origin, dest, ctx, deps);
     routes.push(...detours);
   }
-  const seen = new Set();
+  const seen = new Map();
   routes = routes.filter((r) => {
     const k = routeKey(r);
-    if (seen.has(k)) return false;
-    seen.add(k);
+    if (seen.has(k)) {
+      if (r.via) seen.get(k).via = true; // 指定經過點剛好跟既有路線相同
+      return false;
+    }
+    seen.set(k, r);
     return true;
   });
   routes.sort((a, b) => Number(b.alley.valid) - Number(a.alley.valid) || a.trafficDuration - b.trafficDuration);

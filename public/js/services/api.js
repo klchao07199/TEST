@@ -1,6 +1,6 @@
 // 外部服務：路徑規劃、地點搜尋、天氣、OSM 隧道/測速照相、TDX 即時車流（經後端）
 import { CONFIG } from '../config.js';
-import { describeWeather, drivingHint } from '../core/weather-codes.js';
+import { describeWeather } from '../core/weather-codes.js';
 import { overpassQuery, parseOverpass } from '../core/osm.js';
 import { LocalTraceStore } from '../core/trace.js';
 
@@ -88,8 +88,8 @@ export async function geocode(q, near) {
 export async function fetchWeather([lon, lat], atTime) {
   const url =
     `${CONFIG.weatherUrl}?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}` +
-    `&current=temperature_2m,apparent_temperature,weather_code,precipitation,wind_speed_10m,relative_humidity_2m` +
-    `&hourly=temperature_2m,weather_code,precipitation_probability,wind_speed_10m,visibility` +
+    `&current=temperature_2m,apparent_temperature,weather_code,precipitation,wind_speed_10m,wind_gusts_10m,is_day` +
+    `&hourly=temperature_2m,apparent_temperature,weather_code,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,visibility,is_day` +
     `&timezone=Asia%2FTaipei&forecast_days=2`;
   let j;
   try {
@@ -98,36 +98,70 @@ export async function fetchWeather([lon, lat], atTime) {
     await new Promise((r) => setTimeout(r, 2000)); // 行動網路不穩：重試一次
     j = await getJSON(url);
   }
+  const h = j.hourly || {};
+  // hourly.time 為台北當地時間字串 "YYYY-MM-DDTHH:00"
+  const hourIndex = (date) => {
+    const tp = new Date(date.getTime() + 8 * 3600_000).toISOString().slice(0, 13) + ':00';
+    const i = (h.time || []).indexOf(tp);
+    return i < 0 ? 0 : i;
+  };
+  const hourly = (i) => ({
+    temp: Math.round(h.temperature_2m?.[i]),
+    feels: Math.round(h.apparent_temperature?.[i]),
+    code: h.weather_code?.[i],
+    rain: h.precipitation?.[i] ?? 0,
+    precipProb: h.precipitation_probability?.[i] ?? null,
+    wind: Math.round(h.wind_speed_10m?.[i] ?? 0),
+    gust: Math.round(h.wind_gusts_10m?.[i] ?? 0),
+    visibility: h.visibility?.[i],
+    isDay: h.is_day?.[i],
+  });
+  // 之後幾小時的最高降雨機率（判斷「快下雨了」）
+  const maxProb = (i, n) => Math.max(0, ...(h.precipitation_probability || []).slice(i, i + n).filter(Number.isFinite));
   const c = j.current;
-  const now = {
+  const ni = hourIndex(new Date());
+  const nowW = {
+    ...hourly(ni),
     temp: Math.round(c.temperature_2m),
     feels: Math.round(c.apparent_temperature),
     code: c.weather_code,
-    rain: c.precipitation,
+    rain: c.precipitation ?? 0,
     wind: Math.round(c.wind_speed_10m),
-    humidity: c.relative_humidity_2m,
-    ...describeWeather(c.weather_code),
+    gust: Math.round(c.wind_gusts_10m ?? 0),
+    isDay: c.is_day,
+    soonProb: maxProb(ni + 1, 2),
+    soonText: '2 小時內',
   };
+  const now = { ...nowW, ...describeWeather(nowW.code) };
+  now.extra = weatherExtra(now, 'origin');
   let at = null;
-  if (atTime && j.hourly?.time) {
-    // hourly.time 為台北當地時間字串 "YYYY-MM-DDTHH:00"
-    const tp = new Date(atTime.getTime() + 8 * 3600_000).toISOString().slice(0, 13) + ':00';
-    let i = j.hourly.time.indexOf(tp);
-    if (i < 0) i = 0;
-    const h = j.hourly;
-    at = {
-      time: h.time[i],
-      temp: Math.round(h.temperature_2m[i]),
-      code: h.weather_code[i],
-      precipProb: h.precipitation_probability?.[i] ?? 0,
-      wind: Math.round(h.wind_speed_10m?.[i] ?? 0),
-      visibility: h.visibility?.[i],
-      ...describeWeather(h.weather_code[i]),
-    };
-    at.hints = drivingHint({ code: at.code, precipProb: at.precipProb, windKmh: at.wind, visibilityM: at.visibility });
+  if (atTime && h.time) {
+    const i = hourIndex(atTime);
+    const w = { ...hourly(i), time: h.time[i], soonProb: maxProb(Math.max(0, i - 1), 3), soonText: '抵達前後' };
+    at = { ...w, ...describeWeather(w.code) };
+    at.extra = weatherExtra(at, 'dest');
   }
-  now.hints = drivingHint({ code: now.code, precipProb: 0, windKmh: now.wind });
   return { now, at };
+}
+
+/**
+ * 天氣第四項：依各地情況挑「最該注意的一件事」（出發地、目的地可以不同）。
+ * 回傳 { icon, text, warn }；warn = 需要特別注意
+ */
+export function weatherExtra(w, where = 'origin') {
+  const vis = Number.isFinite(w.visibility) ? w.visibility : null;
+  const visKm = vis === null ? '' : vis >= 10000 ? '10+ km' : `${(vis / 1000).toFixed(1)} km`;
+  if (w.code >= 95) return { icon: '⛈️', text: '雷雨：避開山區與易淹水路段', warn: true };
+  if ([45, 48].includes(w.code) || (vis !== null && vis < 1000))
+    return { icon: '🌫️', text: `起霧，能見度 ${visKm || '低'}：開霧燈、拉大車距`, warn: true };
+  if (w.gust >= 50) return { icon: '🌬️', text: `陣風 ${w.gust} km/h：橋梁、隧道出口握穩方向盤`, warn: true };
+  if (w.rain >= 10 || [65, 82].includes(w.code)) return { icon: '🌧️', text: '大雨：減速、注意積水與視線', warn: true };
+  if (Number.isFinite(w.temp) && w.temp <= 3) return { icon: '🧊', text: '低溫：山區路面可能結冰', warn: true };
+  if (Number.isFinite(w.feels) && w.feels >= 35) return { icon: '🥵', text: `體感 ${w.feels}°C：注意車內高溫、補充水分`, warn: true };
+  if (!(w.rain > 0) && w.soonProb >= 60) return { icon: '🌂', text: `${w.soonText}可能下雨（${w.soonProb}%）`, warn: true };
+  if (w.isDay === 0) return { icon: '🌙', text: where === 'dest' ? '抵達時天已黑，注意行人與路況' : '夜間行車，注意視線', warn: false };
+  if (vis !== null && vis < 5000) return { icon: '👁️', text: `能見度 ${visKm}，略差`, warn: false };
+  return { icon: '👁️', text: `能見度 ${visKm || '良好'}`, warn: false };
 }
 
 // ---------- OSM（Overpass）：隧道、測速照相 ----------

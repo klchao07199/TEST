@@ -6,6 +6,7 @@ import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.
 import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tunnelLaneReport, tunnelCameras } from './core/tunnel.js';
 import { matchCameras, cameraAlerts, cameraMessage } from './core/camera.js';
 import { instruction, fmtDist, fmtDur, fmtClock } from './core/instructions.js';
+import { routeSummary } from './core/roads.js';
 import { ZoneTracker, meetAlong } from './core/predict.js';
 import { TraceRecorder } from './core/trace.js';
 import * as api from './services/api.js';
@@ -34,6 +35,7 @@ const S = {
   govCams: [],
   nav: null, // 導航中狀態
   muted: false,
+  vias: [], // 使用者指定的經過點
   demoAnchor: null, // 模擬路況的 VD 位置依附的路線
 };
 
@@ -134,10 +136,14 @@ function startGeolocation() {
 }
 
 // ---------------------------------------------------------------- 天氣
-function wxHTML(w, extra = '') {
+/** 天氣：前三項固定（溫度、降雨、風速），第四項依各地情況顯示最該注意的事 */
+function wxHTML(w) {
   if (!w) return '—';
-  const hints = (w.hints || []).map((h) => `<span class="hint">⚠ ${h}</span>`).join('');
-  return `${w.icon} ${w.text} ${w.temp}°C${extra}${hints}`;
+  const rain = w.rain > 0 ? `<b>下雨</b> ${w.rain} mm` : '無雨';
+  const prob = Number.isFinite(w.precipProb) ? `（機率 ${w.precipProb}%）` : '';
+  const x = w.extra;
+  const extra = x ? `<span class="wxi${x.warn ? ' warn' : ''}">${x.icon} ${esc(x.text)}</span>` : '';
+  return `${w.icon} ${w.text}　<b>${w.temp}°C</b><br><span class="wxi">☔ ${rain}${prob}</span><span class="wxi">💨 風 ${w.wind} km/h</span><br>${extra}`;
 }
 
 async function refreshWeather() {
@@ -145,7 +151,7 @@ async function refreshWeather() {
   if (p) {
     try {
       const w = await api.fetchWeather(p);
-      $('wxHere').querySelector('.val').innerHTML = wxHTML(w.now, `　體感 ${w.now.feels}° 風 ${w.now.wind} km/h`);
+      $('wxHere').querySelector('.val').innerHTML = wxHTML(w.now);
     } catch {
       $('wxHere').querySelector('.val').textContent = '天氣暫時無法取得，30 秒後重試';
       clearTimeout(refreshWeather.retry);
@@ -161,7 +167,7 @@ async function refreshWeather() {
       const at = w.at || w.now;
       const lbl = $('wxDest').querySelector('.lbl');
       lbl.textContent = r ? `目的地（${fmtClock(arrive)} 抵達時）` : '目的地（目前）';
-      $('wxDest').querySelector('.val').innerHTML = wxHTML(at, at.precipProb !== undefined ? `　降雨 ${at.precipProb}%` : '');
+      $('wxDest').querySelector('.val').innerHTML = wxHTML(at);
     } catch {
       $('wxDest').querySelector('.val').textContent = '天氣暫時無法取得';
     }
@@ -196,6 +202,8 @@ async function search(inputId, onPick) {
 
 function setDest(p, name) {
   S.dest = p;
+  S.vias = [];
+  renderVias();
   S.destName = name;
   $('dest').value = name;
   if (destMarker) destMarker.remove();
@@ -224,8 +232,48 @@ $('origin').addEventListener('input', () => {
 });
 map.on('click', (e) => {
   if (S.nav) return;
-  setDest([e.latlng.lng, e.latlng.lat], `地圖選點 ${e.latlng.lat.toFixed(5)},${e.latlng.lng.toFixed(5)}`);
+  const p = [e.latlng.lng, e.latlng.lat];
+  const name = `地圖選點 ${e.latlng.lat.toFixed(5)},${e.latlng.lng.toFixed(5)}`;
+  if (!S.dest) return setDest(p, name);
+  // 已有目的地：讓使用者選「改目的地」或「經過這裡」（指定要走的國道／替代道路）
+  const box = document.createElement('div');
+  box.className = 'pick';
+  const b1 = document.createElement('button');
+  b1.textContent = '經過這裡';
+  const b2 = document.createElement('button');
+  b2.textContent = '設為目的地';
+  b2.className = 'alt';
+  box.append(b1, b2);
+  const pop = L.popup().setLatLng(e.latlng).setContent(box).openOn(map);
+  b1.onclick = () => {
+    map.closePopup(pop);
+    if (S.vias.length >= 3) S.vias.shift();
+    S.vias.push(p);
+    renderVias();
+    plan();
+  };
+  b2.onclick = () => {
+    map.closePopup(pop);
+    setDest(p, name);
+  };
 });
+
+let viaMarkers = [];
+function renderVias() {
+  viaMarkers.forEach((m) => m.remove());
+  viaMarkers = S.vias.map((v, i) => L.circleMarker(ll(v), { radius: 8, color: '#facc15', weight: 3, fillOpacity: 0.6 }).addTo(map).bindTooltip(`經過點 ${i + 1}`));
+  const bar = $('viaBar');
+  bar.hidden = !S.vias.length;
+  bar.innerHTML = S.vias.length
+    ? `<span>經過點 ${S.vias.length} 個（黃色圓點）</span><span class="tag" id="viaClear">✕ 清除經過點</span>`
+    : '';
+  if (S.vias.length)
+    $('viaClear').onclick = () => {
+      S.vias = [];
+      renderVias();
+      plan();
+    };
+}
 
 function updateButtons() {
   $('planBtn').disabled = !(here() && S.dest);
@@ -319,7 +367,7 @@ async function plan() {
       S.ctx.vds = []; // 模擬路況等選定路線後再放
       S.demoAnchor = null;
     }
-    const { routes, best } = await planRoutes(from, S.dest, S.ctx, deps);
+    const { routes, best } = await planRoutes(from, S.dest, S.ctx, deps, { vias: S.vias });
     S.routes = routes.map(decorate);
     S.active = best;
     if (!gotLive && best) {
@@ -373,7 +421,9 @@ function renderRoutes() {
     if (r.tunnels.length) tags.push(`<span class="tag">隧道 ${r.tunnels.length}：${esc(r.tunnels.map((t) => t.name).slice(0, 3).join('、'))}</span>`);
     tags.push(`<span class="tag">測速 ${r.cameras.length}</span>`);
     if (r.detour) tags.push('<span class="tag">繞道路線</span>');
-    div.innerHTML = `<span class="t">${fmtDur(r.trafficDuration)}</span>　${fmtDist(r.raw.distance)}${i === 0 && r.alley.valid ? '　★最快' : ''}<div class="tags">${tags.join('')}</div>`;
+    if (r.via) tags.push('<span class="tag orange">經過你指定的點</span>');
+    const roads = routeSummary(r.raw);
+    div.innerHTML = `<span class="t">${fmtDur(r.trafficDuration)}</span>　${fmtDist(r.raw.distance)}${i === 0 && r.alley.valid ? '　★最快' : ''}${r === S.active ? '　✔ 已選' : ''}${roads ? `<div class="roads">${esc(roads)}</div>` : ''}<div class="tags">${tags.join('')}</div>`;
     div.onclick = () => {
       if (!r.alley.valid) return toast('此路線經過巷弄，依設定不採用');
       S.active = r;
@@ -439,6 +489,7 @@ function activate(r) {
   S.nav.seg = 0;
   S.nav.offCount = 0;
   S.nav.warned = new Map();
+  S.nav.zoneKeys = [];
   S.nav.diversions = new Map();
   S.nav.camAnnounced = new Set();
   S.nav.tunnelAnnounced = new Set();
@@ -689,7 +740,8 @@ function checkJams() {
     if (z0.end <= n.along) continue;
     // 車陣尾巴往後延伸時，以「你會碰到車尾的位置」為準
     const meet = meetAlong(r.index, n.along, Math.max(z0.start, n.along), z0.growthMps || 0);
-    const z = { ...z0, start: meet, tailNow: z0.start };
+    // 同一團塞車：車尾移動、編號改變也視為同一個，避免按了「知道了」又一直跳出來
+    const z = { ...z0, id: zoneKey(n, z0), start: meet, tailNow: z0.start };
     const etaZone = timeAtAlong(r.index, Math.max(z.start, n.along)) - timeAtAlong(r.index, n.along);
     if (etaZone > TRAFFIC.watchSeconds) continue;
     // 前方 30 分鐘內有壅塞 → 先背景計算替代路線與決策點（交流道）
@@ -705,10 +757,27 @@ function checkJams() {
       continue;
     }
     const ws = warningState(r.index, z, n.along, div.result?.decisionAlong, { leadSeconds: CONFIG.warnLeadSeconds });
-    if (!ws.shouldWarn || n.warned.has(z.id)) continue;
-    n.warned.set(z.id, true);
+    if (!ws.shouldWarn) continue;
+    // 已提醒過：只有從「可能開始塞」升級成「塞車」時再提醒一次
+    const prev = n.warned.get(z.id);
+    if (prev && !(prev === 'forming' && z.kind === 'jam')) continue;
+    n.warned.set(z.id, z.kind);
     showJamAlert(z, ws, div.result);
   }
+}
+
+/** 同一團塞車給固定編號：起點相差 3 公里內、或範圍重疊，就沿用之前的編號 */
+function zoneKey(n, z) {
+  n.zoneKeys ||= [];
+  const hit = n.zoneKeys.find((k) => Math.abs(k.start - z.start) < 3000 || (z.start <= k.end && z.end >= k.start));
+  if (hit) {
+    hit.start = Math.min(hit.start, z.start);
+    hit.end = Math.max(hit.end, z.end);
+    return hit.id;
+  }
+  const k = { id: `Z${n.zoneKeys.length + 1}`, start: z.start, end: z.end };
+  n.zoneKeys.push(k);
+  return k.id;
 }
 
 async function computeDiversion(z) {
@@ -740,7 +809,7 @@ function showJamAlert(z, ws, div) {
     const src = safeUrl(cam.image || cam.stream);
     parts.push(
       `<a href="${safeUrl(cam.stream || cam.image)}" target="_blank" rel="noopener">📹 ${esc(cam.road)} ${esc(cam.mile)} 即時影像</a>` +
-        (src ? `<br><img class="cctv" src="${src}" alt="CCTV" onerror="this.remove()">` : ''),
+        (src ? `<br><img class="cctv" src="${src}" alt="CCTV" title="點一下放大／縮小" onclick="this.classList.toggle('big')" onerror="this.remove()">` : ''),
     );
   }
   if (div) {
