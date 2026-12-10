@@ -75,6 +75,31 @@ function speak(text, { key, minGapMs = 0, urgent = false } = {}) {
   speechSynthesis.speak(u);
 }
 
+/** iPhone 規定：語音必須在使用者按按鈕的當下先啟動過一次，之後才能自動播報 */
+function unlockSpeech() {
+  if (speech.unlocked || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(' ');
+  u.volume = 0;
+  speechSynthesis.speak(u);
+  speech.unlocked = true;
+}
+addEventListener('touchend', unlockSpeech, { once: true });
+addEventListener('click', unlockSpeech, { once: true });
+
+/** 導航中保持螢幕不鎖定（iOS 16.4 以上支援；切到背景後系統會釋放，回來要重新要求） */
+async function keepAwake() {
+  if (!S.nav || S.nav.wakeLock) return;
+  try {
+    S.nav.wakeLock = await navigator.wakeLock.request('screen');
+    S.nav.wakeLock.addEventListener?.('release', () => S.nav && (S.nav.wakeLock = null));
+  } catch {
+    if (!S.awakeWarned) {
+      S.awakeWarned = true;
+      toast('此手機無法自動保持螢幕開啟：請到「設定 > 螢幕顯示與亮度 > 自動鎖定」設為「永不」，導航結束後再改回來', 9000);
+    }
+  }
+}
+
 const clock = () => (S.nav?.sim ? S.nav.sim.clock() : Date.now());
 const here = () => S.origin || S.pos;
 
@@ -421,6 +446,7 @@ function activate(r) {
 
 async function startNav(sim) {
   if (!S.active) return;
+  unlockSpeech(); // 必須在按鈕當下執行（iPhone 限制）
   S.nav = { startedAt: Date.now() };
   if (sim) S.nav.sim = makeSim(Number($('simSpeed').value));
   if (!S.live) resetDemoClock(clock());
@@ -428,17 +454,30 @@ async function startNav(sim) {
   $('planView').hidden = true;
   $('navView').hidden = false;
   $('top').querySelectorAll('.row, #results').forEach((el) => (el.hidden = true));
-  try {
-    S.nav.wakeLock = await navigator.wakeLock?.request('screen');
-  } catch {
-    /* 不支援就算了 */
-  }
   speak(`開始導航，全程${fmtDist(S.active.raw.distance)}，約${fmtDur(S.active.trafficDuration)}。已避開巷弄。`);
   S.nav.trafficTimer = setInterval(trafficTick, sim ? CONFIG.trafficRefreshMs / Number($('simSpeed').value) : CONFIG.trafficRefreshMs);
   if (sim) S.nav.sim.start();
   else if (S.pos) onPosition(S.pos, S.speedKmh);
   map.setZoom(16);
+  keepAwake();
 }
+
+// 從別的 App 切回來：立刻更新路況、重新保持螢幕開啟，並提醒背景期間沒有播報
+document.addEventListener('visibilitychange', () => {
+  if (!S.nav) return;
+  if (document.hidden) {
+    S.nav.hiddenAt = Date.now();
+    return;
+  }
+  keepAwake();
+  const away = S.nav.hiddenAt ? (Date.now() - S.nav.hiddenAt) / 1000 : 0;
+  S.nav.hiddenAt = null;
+  if (away > 20) {
+    speak('已回到導航，正在更新路況');
+    toast(`離開了 ${Math.round(away / 60) || 1} 分鐘，這段時間沒有語音預警`, 5000);
+  }
+  trafficTick();
+});
 
 function stopNav() {
   if (!S.nav) return;
@@ -770,6 +809,17 @@ function renderAhead() {
 }
 
 // ---------------------------------------------------------------- 啟動
+// App 外殼快取（加入主畫面後開啟更快）
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// iPhone Safari 尚未加入主畫面時，提示安裝方式
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+if (isIOS && !standalone && !localStorage.getItem('f14-install-tip')) $('installTip').hidden = false;
+$('installClose').onclick = () => {
+  $('installTip').hidden = true;
+  localStorage.setItem('f14-install-tip', '1');
+};
 // 警告與隧道面板放在上方資訊列的正下方（資訊列高度會隨天氣文字變動）
 new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `${$('top').offsetHeight}px`)).observe($('top'));
 loadStatus();

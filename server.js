@@ -192,7 +192,10 @@ const server = http.createServer(async (req, res) => {
     if (!file.startsWith(ROOT)) return sendJSON(res, 403, { error: 'forbidden' });
     const st = await stat(file).catch(() => null);
     if (!st?.isFile()) return sendJSON(res, 404, { error: 'not found' });
-    res.writeHead(200, { 'content-type': MIME[extname(file)] || 'application/octet-stream' });
+    const headers = { 'content-type': MIME[extname(file)] || 'application/octet-stream' };
+    // App 外殼（sw.js、網頁、程式）不讓瀏覽器長期快取，更新後手機才拿得到新版
+    if (/\.(html|js|webmanifest|css)$/.test(file)) headers['cache-control'] = 'no-cache';
+    res.writeHead(200, headers);
     res.end(await readFile(file));
   } catch (e) {
     sendJSON(res, 502, { error: String(e.message || e) });
