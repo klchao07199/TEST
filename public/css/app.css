@@ -135,3 +135,6 @@ input { -webkit-user-select: text; user-select: text; }
 body.picking #sheet, body.picking #weather, body.picking #chips, body.picking #results { display: none !important; }
 #pickBtn { white-space: nowrap; }
 @media (max-width: 360px) { #pickBtn .lbl { display: none; } }
+
+.hovopt { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cbd5e1; margin: 6px 0 2px; }
+.hovopt input { width: 20px; height: 20px; }

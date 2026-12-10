@@ -7,6 +7,7 @@ import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tun
 import { matchCameras, cameraAlerts, cameraMessage } from './core/camera.js';
 import { instruction, fmtDist, fmtDur, fmtClock } from './core/instructions.js';
 import { routeSummary } from './core/roads.js';
+import { hhmm } from './core/hov.js';
 import { ZoneTracker, meetAlong } from './core/predict.js';
 import { TraceRecorder } from './core/trace.js';
 import * as api from './services/api.js';
@@ -28,7 +29,7 @@ const S = {
   routes: [],
   active: null,
   live: false, // 是否取得國道即時資料（否則使用模擬路況）
-  ctx: { vds: [], etag: [], incidents: [], notices: [], history: new SpeedHistory(), trace: new Map(), now: Date.now() },
+  ctx: { vds: [], etag: [], incidents: [], notices: [], hov3: localStorage.getItem('f14-hov3') === '1', history: new SpeedHistory(), trace: new Map(), now: Date.now() },
   recorder: new TraceRecorder(), // 個人行車紀錄
   cctv: [],
   osm: { tunnels: [], cameras: [] },
@@ -517,6 +518,17 @@ async function plan() {
       S.routes.forEach((r) => evaluate(r, S.ctx));
     }
     renderRoutes();
+    // 最快的路線碰到高乘載管制，已改走其他道路：說明一下
+    const avoided = routes.find((r) => r.hovBlocked);
+    if (best && avoided && !best.hovBlocked) {
+      const h = avoided.hov.find((x) => x.active);
+      toast(`已避開${h.rule.short}（你約 ${hhmm(h.at)} 會到管制點）`, 7000);
+    } else if (best?.hovBlocked) {
+      const h = best.hov.find((x) => x.active);
+      const msg = `注意：這條路約 ${hhmm(h.at)} 經過${h.rule.short}管制，車上要 3 人以上才能通行，而且沒有替代道路`;
+      toast(msg, 9000);
+      speak(msg);
+    }
     if (!best) {
       const msg = '找不到不經過巷弄的路線，請改選附近大馬路上的地點';
       toast(msg, 8000);
@@ -531,6 +543,14 @@ async function plan() {
   }
 }
 $('planBtn').onclick = plan;
+// 車上 3 人以上：可以走高乘載管制路段（記在手機上）
+$('hov3').checked = S.ctx.hov3;
+$('hov3').onchange = () => {
+  S.ctx.hov3 = $('hov3').checked;
+  localStorage.setItem('f14-hov3', S.ctx.hov3 ? '1' : '0');
+  toast(S.ctx.hov3 ? '車上 3 人以上：高乘載管制路段可以走' : '車上未滿 3 人：會避開高乘載管制');
+  if (S.dest && !S.nav) plan();
+};
 
 function zoneLabel(z) {
   if (z.kind === 'incident') return `事故/施工${z.texts[0] ? '：' + esc(z.texts[0]) : ''}`;
@@ -545,7 +565,7 @@ function renderRoutes() {
     list.textContent = '沒有可用路線';
     return;
   }
-  const minT = Math.min(...S.routes.filter((x) => x.alley.valid).map((x) => x.trafficDuration));
+  const minT = Math.min(...S.routes.filter((x) => x.alley.valid && !x.hovBlocked).map((x) => x.trafficDuration));
   S.routes.forEach((r, i) => {
     const div = document.createElement('div');
     div.className = `route${r === S.active ? ' sel' : ''}${r.alley.valid ? '' : ' bad'}`;
@@ -564,10 +584,18 @@ function renderRoutes() {
     if (nts.length) tags.push(`<span class="tag purple" title="${esc(nts.map((x) => x.text).join('\n'))}">⚠ 施工/管制/看板 ${nts.length}：${esc(nts[0].text.slice(0, 18))}${nts.length > 1 ? '…' : ''}</span>`);
     if (r.detour) tags.push('<span class="tag">繞道路線</span>');
     if (r.via) tags.push('<span class="tag orange">經過你指定的點</span>');
+    for (const h of r.hov || []) {
+      if (h.active && !S.ctx.hov3) tags.push(`<span class="tag red">🚫 ${esc(h.rule.short)}：約 ${hhmm(h.at)} 到管制點，未滿 3 人不能走</span>`);
+      else if (h.active) tags.push(`<span class="tag">${esc(h.rule.short)}管制中（你車上 3 人以上，可通行）</span>`);
+    }
+    if (r.hovBypass) tags.push('<span class="tag green">避開高乘載管制</span>');
+    if (r.hovNotice) tags.push('<span class="tag orange">看板/公告提到高乘載，請留意</span>');
     const roads = routeSummary(r.raw);
     div.innerHTML = `<span class="t">${fmtDur(r.trafficDuration)}</span>　${fmtDist(r.raw.distance)}${i === 0 && r.alley.valid ? (r.trafficDuration <= minT + 1 ? '　★最快' : '　★推薦（避開塞車）') : ''}${r === S.active ? '　✔ 已選' : ''}${roads ? `<div class="roads">${esc(roads)}</div>` : ''}<div class="tags">${tags.join('')}</div>`;
     div.onclick = () => {
       if (!r.alley.valid) return toast('此路線經過巷弄，依設定不採用');
+      if (r.hovBlocked && S.routes.some((x) => x.alley.valid && !x.hovBlocked))
+        return toast('此路線會在管制時段經過高乘載管制點。車上 3 人以上請先勾選「車上 3 人以上」', 6000);
       S.active = r;
       renderRoutes();
       updateButtons();

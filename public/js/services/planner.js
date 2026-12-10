@@ -6,6 +6,7 @@ import { analyzeAlleys } from '../core/alley.js';
 import { matchVDsToRoute, congestionZones, markForming, matchIncidents, matchNotices, divergenceAlong, matchETagSegments } from '../core/traffic.js';
 import { predictedDurations, speedSlope } from '../core/predict.js';
 import { traceMatches } from '../core/trace.js';
+import { hovPoints } from '../core/hov.js';
 
 /** 把 OSRM route 包成含索引的物件 */
 export function wrapRoute(route) {
@@ -47,6 +48,11 @@ export function evaluate(r, ctx = {}, currentAlong = 0) {
   r.matches = matches;
   r.zones = zones;
   r.notices = matchNotices(r.index, ctx.notices || []); // 只提醒，不影響時間
+  // 高乘載：到達管制點時正在管制、而且車上不到 3 人 → 這條路不能走
+  r.hov = hovPoints(r, (ctx.now ?? Date.now()) + 0);
+  r.hovBlocked = !ctx.hov3 && r.hov.some((h) => h.active && h.along >= currentAlong);
+  // 看板/公告提到高乘載：已經內建的常態管制（國5週日、合歡山）不重複提醒，只提醒其他臨時管制（例如連假）
+  r.hovNotice = (r.notices || []).some((n) => /高乘載/.test(n.text) && !KNOWN_HOV.test(n.text.normalize('NFKC')));
   r.trafficDuration = r.index.duration + penalty;
   return r;
 }
@@ -60,7 +66,10 @@ export function routeScore(r) {
   for (const z of r.zones || []) risk += z.kind === 'jam' ? 120 : z.kind === 'forming' ? 90 : 0;
   return r.trafficDuration + Math.min(risk, 180);
 }
+const KNOWN_HOV = /國道?\s*5號?.*週日|合歡|台\s*14\s*甲|翠峰|大禹嶺/;
 const byScore = (a, b) => routeScore(a) - routeScore(b);
+/** 可以走：不經過巷弄、也沒有碰到高乘載管制 */
+const usable = (r) => r.alley.valid && !r.hovBlocked;
 
 /**
  * 走廊探索：在起訖點中段的左右兩側放中繼點（直線距離的 12% 與 25%，3～20 公里），
@@ -122,8 +131,31 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [] } = {}) {
   }
   // 多找幾條走廊（例如另一條國道、平行的省道），全部用「含即時路況的抵達時間」比
   routes.push(...(await corridorCandidates(origin, dest, ctx, deps)));
+  // 最快的路線碰到高乘載管制 → 改走官方建議的替代道路（例如國5改走台9北宜、台2濱海）
+  const blocked = routes.filter((r) => r.alley.valid && r.hovBlocked).sort(byScore)[0];
+  const okNow = routes.filter(usable).sort(byScore)[0];
+  if (blocked && (!okNow || routeScore(blocked) < routeScore(okNow))) {
+    const vias = [...new Set(blocked.hov.filter((h) => h.active).flatMap((h) => h.rule.bypass))];
+    const res = await Promise.allSettled(
+      vias.map((v) => deps.fetchRoutes([origin, ...v, dest], { alternatives: 0 }).then((value) => ({ value, vias: v }))),
+    );
+    for (const x0 of res) {
+      const x = x0.status === 'fulfilled' ? { status: 'fulfilled', value: x0.value.value, vias: x0.value.vias } : x0;
+      if (x.status !== 'fulfilled' || !x.value?.[0]) continue;
+      const r = evaluate(wrapRoute(x.value[0]), ctx);
+      r.hovBypass = true;
+      routes.push(r);
+      // 替代道路中途經過巷弄 → 一樣加中繼點逼它走大路
+      if (!r.alley.valid) {
+        for (const c of await alleyAvoidCandidatesVia(r, origin, dest, ctx, deps, x.vias)) {
+          c.hovBypass = true;
+          routes.push(c);
+        }
+      }
+    }
+  }
   // 目前最快的兩條若有塞車，再試著繞過塞車路段
-  const top = routes.filter((r) => r.alley.valid).sort(byScore).slice(0, 2);
+  const top = routes.filter(usable).sort(byScore).slice(0, 2);
   for (const r of top) if (r.zones.length) routes.push(...(await detourCandidates(r, origin, dest, ctx, deps)));
   const seen = new Map();
   routes = routes.filter((r) => {
@@ -138,16 +170,18 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [] } = {}) {
   });
   // 規則：不走巷弄；其中「最快抵達」排第一，距離完全不列入考慮；
   // 時間差不多（3 分鐘內）時，選沒有塞車的那條（塞車常會越來越嚴重）
-  routes.sort((a, b) => Number(b.alley.valid) - Number(a.alley.valid) || byScore(a, b));
+  routes.sort((a, b) => Number(b.alley.valid) - Number(a.alley.valid) || Number(a.hovBlocked) - Number(b.hovBlocked) || byScore(a, b));
   // 清單：可走的路線最多 6 條（加上你指定的經過點）；經過巷弄的只留比最快可走路線還快的 1 條，說明為什麼沒選它
   // 比最快的慢超過一半的路線沒有參考價值，不列出（你指定的經過點例外）
-  const okAll = routes.filter((r) => r.alley.valid);
+  // 全部都碰到高乘載（例如合歡山沒有替代道路）→ 仍列出，但會標示提醒
+  const anyUsable = routes.some(usable);
+  const okAll = routes.filter((r) => (anyUsable ? usable(r) : r.alley.valid));
   const okList = okAll.filter((r) => r.via || !okAll.length || r.trafficDuration <= okAll[0].trafficDuration * 1.5);
   const bestT = okList.length ? routeScore(okList[0]) : Infinity;
-  const badOne = routes.find((r) => !r.alley.valid && routeScore(r) < bestT);
+  const badOne = routes.find((r) => !okList.includes(r) && !okAll.includes(r) && routeScore(r) < bestT);
   routes = [...okList.filter((r, i) => i < 6 || r.via), ...(badOne ? [badOne] : [])];
   // 一律不走巷弄：找不到就回傳 null，不導航
-  return { routes, best: routes.find((r) => r.alley.valid) || null };
+  return { routes, best: routes.find(usable) || routes.find((r) => r.alley.valid) || null };
 }
 
 /**
@@ -155,6 +189,11 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [] } = {}) {
  * 回傳所有候選（是否仍經過巷弄由 alley.valid 判斷）。
  */
 export async function alleyAvoidCandidates(route, origin, dest, ctx, deps) {
+  return alleyAvoidCandidatesVia(route, origin, dest, ctx, deps, []);
+}
+
+/** 同上，但保留原本指定的中繼點（例如高乘載替代道路），巷弄繞行點插在正確的順序位置 */
+export async function alleyAvoidCandidatesVia(route, origin, dest, ctx, deps, fixedVias = []) {
   if (!route) return [];
   const steps = (route.raw.legs || []).flatMap((l) => l.steps || []);
   const bad = steps.find((s) => route.alley.violations.includes(s.name));
@@ -165,7 +204,12 @@ export async function alleyAvoidCandidates(route, origin, dest, ctx, deps) {
   for (const dists of [[400, 1000], [2000]]) {
     const vias = [];
     for (const d of dists) for (let a = 0; a < 360; a += 45) vias.push(offsetPoint(p, brg + a, d));
-    const results = await Promise.allSettled(vias.map((v) => deps.fetchRoutes([origin, v, dest], { alternatives: 0 })));
+    const withFixed = (v) => {
+      // 依離起點的直線距離排序，讓巷弄繞行點落在對的位置
+      const pts = [...fixedVias, v].sort((a, b) => haversine(origin, a) - haversine(origin, b));
+      return [origin, ...pts, dest];
+    };
+    const results = await Promise.allSettled(vias.map((v) => deps.fetchRoutes(withFixed(v), { alternatives: 0 })));
     for (const res of results) {
       if (res.status !== 'fulfilled' || !res.value?.[0]) continue;
       const r = evaluate(wrapRoute(res.value[0]), ctx);
@@ -207,7 +251,7 @@ export async function findDiversion(current, position, currentAlong, dest, ctx, 
   const remaining = current.index.duration - timeAtAlong(current.index, currentAlong);
   let best = null;
   for (const r of routes) {
-    if (!r.alley.valid) continue;
+    if (!usable(r)) continue;
     const decision = divergenceAlong(current.index, r.index.coords, currentAlong);
     // 與目前路線幾乎完全相同（分岔點在終點附近）→ 不是替代路線
     if (current.index.length - decision < 300) continue;

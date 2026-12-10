@@ -380,3 +380,65 @@ test('汽車車速：外側只有大車在跑的車道不代表汽車車速', as
   assert.equal(normalizeETag(g, null, live([{ VehicleType: 41, SpaceMeanSpeed: 70, VehicleCount: 3 }])).length, 0);
   assert.equal(normalizeETag(g, null, live([{ VehicleType: 41, SpaceMeanSpeed: 70, VehicleCount: 3 }, { VehicleType: 31, SpaceMeanSpeed: 95, VehicleCount: 9 }]))[0].speed, 95);
 });
+
+test('高乘載：國5北上週日 15–20 時從宜蘭上國道不能走，會改走台9／台2；3 人以上可走', async () => {
+  const { hovPoints, HOV_RULES, taipeiParts } = await import('../public/js/core/hov.js');
+  const { planRoutes } = await import('../public/js/services/planner.js');
+  // 2026-12-13 是星期日；台灣 15:30 = UTC 07:30
+  const sun1530 = Date.UTC(2026, 11, 13, 7, 30);
+  assert.equal(taipeiParts(sun1530).dow, 0);
+  assert.equal(HOV_RULES[0].active(sun1530), true);
+  assert.equal(HOV_RULES[0].active(Date.UTC(2026, 11, 13, 12, 30)), false); // 20:30
+  assert.equal(HOV_RULES[0].active(Date.UTC(2026, 11, 12, 7, 30)), false); // 週六
+  // 合歡山：週六 07:00 管制、09:00 不管制；花季週六 09:00 管制
+  assert.equal(HOV_RULES[1].active(Date.UTC(2026, 11, 11, 23, 0)), true); // 週六 07:00（UTC 週五 23:00）
+  assert.equal(HOV_RULES[1].active(Date.UTC(2026, 11, 12, 1, 0)), false); // 週六 09:00
+  assert.equal(HOV_RULES[1].active(Date.UTC(2027, 4, 15, 1, 0)), true); // 2027-05-15 週六 09:00 花季
+
+  const pts = (a, b, n = 20) => Array.from({ length: n + 1 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n]);
+  const yilan = [121.753, 24.757];
+  const taipei = [121.517, 25.0478];
+  const ramp = [121.779, 24.777];
+  const mkRoute = (steps, dur) => {
+    const coords = steps.flatMap((s) => s.c);
+    let dist = 0;
+    const st = steps.map((s) => {
+      const d = buildRouteIndex(s.c, null).length;
+      dist += d;
+      return { name: s.name, ref: s.ref || '', distance: d, maneuver: { type: s.type || 'turn', location: s.c[0] } };
+    });
+    return { distance: dist, duration: dur, geometry: { coordinates: coords }, legs: [{ steps: st }] };
+  };
+  const viaN5 = mkRoute(
+    [
+      { name: '大福路', ref: '192', c: pts(yilan, ramp) },
+      { name: '宜蘭交流道', type: 'on ramp', c: pts(ramp, [121.779, 24.784], 2) },
+      { name: '蔣渭水高速公路', ref: '5', type: 'merge', c: pts([121.779, 24.784], [121.651, 25.005]) },
+      { name: '北深路', ref: '106', c: pts([121.651, 25.005], taipei) },
+    ],
+    3400,
+  );
+  const viaT9 = mkRoute(
+    [
+      { name: '北宜路', ref: '9', c: pts(yilan, [121.723, 24.905]) },
+      { name: '坪林交流道', type: 'on ramp', c: pts([121.713, 24.942], [121.711, 24.945], 2) },
+      { name: '蔣渭水高速公路', ref: '5', type: 'merge', c: pts([121.711, 24.945], [121.651, 25.005]) },
+      { name: '北深路', ref: '106', c: pts([121.651, 25.005], taipei) },
+    ],
+    4900,
+  );
+  const r0 = { raw: viaN5, index: buildRouteIndex(viaN5.geometry.coordinates, null) };
+  const hp = hovPoints(r0, sun1530);
+  assert.equal(hp.length, 1);
+  assert.equal(hp[0].active, true);
+  assert.equal(hovPoints({ raw: viaT9, index: buildRouteIndex(viaT9.geometry.coordinates, null) }, sun1530).length, 0, '坪林上國5不管制');
+
+  const deps = { fetchRoutes: async (p) => (p.length === 2 ? [viaN5] : [viaT9]) };
+  const a = await planRoutes(yilan, taipei, { now: sun1530 }, deps);
+  assert.equal(a.best.raw, viaT9, '管制時段改走台9');
+  assert.ok(a.routes.some((r) => r.hovBlocked), '被擋的國5路線仍列出說明');
+  const b = await planRoutes(yilan, taipei, { now: sun1530, hov3: true }, deps);
+  assert.equal(b.best.raw, viaN5, '3 人以上照走國5');
+  const c = await planRoutes(yilan, taipei, { now: Date.UTC(2026, 11, 13, 1, 0) }, deps); // 週日 09:00
+  assert.equal(c.best.raw, viaN5, '非管制時段照走國5');
+});
