@@ -66,6 +66,7 @@ export function routeScore(r) {
   for (const z of r.zones || []) risk += z.kind === 'jam' ? 120 : z.kind === 'forming' ? 90 : 0;
   return r.trafficDuration + Math.min(risk, 180);
 }
+export const MAX_ROUTES = 5;
 const KNOWN_HOV = /國道?\s*5號?.*週日|合歡|台\s*14\s*甲|翠峰|大禹嶺/;
 const byScore = (a, b) => routeScore(a) - routeScore(b);
 /** 可以走：不經過巷弄、也沒有碰到高乘載管制 */
@@ -171,7 +172,7 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [] } = {}) {
   // 規則：不走巷弄；其中「最快抵達」排第一，距離完全不列入考慮；
   // 時間差不多（3 分鐘內）時，選沒有塞車的那條（塞車常會越來越嚴重）
   routes.sort((a, b) => Number(b.alley.valid) - Number(a.alley.valid) || Number(a.hovBlocked) - Number(b.hovBlocked) || byScore(a, b));
-  // 清單：可走的路線最多 6 條（加上你指定的經過點）；經過巷弄的只留比最快可走路線還快的 1 條，說明為什麼沒選它
+  // 清單：經過巷弄的只留比最快可走路線還快的 1 條，說明為什麼沒選它
   // 比最快的慢超過一半的路線沒有參考價值，不列出（你指定的經過點例外）
   // 全部都碰到高乘載（例如合歡山沒有替代道路）→ 仍列出，但會標示提醒
   const anyUsable = routes.some(usable);
@@ -179,7 +180,11 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [] } = {}) {
   const okList = okAll.filter((r) => r.via || !okAll.length || r.trafficDuration <= okAll[0].trafficDuration * 1.5);
   const bestT = okList.length ? routeScore(okList[0]) : Infinity;
   const badOne = routes.find((r) => !okList.includes(r) && !okAll.includes(r) && routeScore(r) < bestT);
-  routes = [...okList.filter((r, i) => i < 6 || r.via), ...(badOne ? [badOne] : [])];
+  routes = [...okList, ...(badOne ? [badOne] : [])];
+  // 最多只放前 5 條（地圖才不會被路線蓋滿）；你指定經過點的那條一定保留
+  const via = routes.find((r) => r.via);
+  routes = routes.slice(0, MAX_ROUTES);
+  if (via && !routes.includes(via)) routes[MAX_ROUTES - 1] = via;
   // 一律不走巷弄：找不到就回傳 null，不導航
   return { routes, best: routes.find(usable) || routes.find((r) => r.alley.valid) || null };
 }

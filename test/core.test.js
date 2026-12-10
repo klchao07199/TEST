@@ -442,3 +442,28 @@ test('高乘載：國5北上週日 15–20 時從宜蘭上國道不能走，會�
   const c = await planRoutes(yilan, taipei, { now: Date.UTC(2026, 11, 13, 1, 0) }, deps); // 週日 09:00
   assert.equal(c.best.raw, viaN5, '非管制時段照走國5');
 });
+
+test('路線清單最多 5 條', async () => {
+  const { planRoutes, MAX_ROUTES } = await import('../public/js/services/planner.js');
+  assert.equal(MAX_ROUTES, 5);
+  const o = [121.0, 24.5];
+  const d = [121.0, 24.8];
+  let n = 0;
+  const deps = {
+    async fetchRoutes(points) {
+      // 每次都給一條不同道路、不同時間的路線
+      const out = [];
+      for (let k = 0; k < 3; k++) {
+        n++;
+        const mid = [121.0 + n * 0.02, 24.65];
+        const c = [o, mid, d];
+        const idx = buildRouteIndex(c, null);
+        out.push({ distance: idx.length, duration: 2000 + n * 30, geometry: { coordinates: c }, legs: [{ steps: [{ name: `路${n}`, ref: `${n}`, distance: idx.length, maneuver: { type: 'depart' } }] }] });
+      }
+      return out;
+    },
+  };
+  const { routes } = await planRoutes(o, d, { now: Date.now() }, deps);
+  assert.ok(n > 5);
+  assert.equal(routes.length, 5);
+});
