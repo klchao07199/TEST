@@ -780,9 +780,8 @@ function renderTunnelCams(t, along) {
   box.innerHTML = cams.length
     ? cams
         .map((c) => {
-          const src = safeUrl(c.image || c.stream);
           const link = safeUrl(c.stream || c.image);
-          return `<a href="${link}" target="_blank" rel="noopener" class="tcam">${src ? `<img src="${src}" alt="" loading="lazy" onerror="this.replaceWith(document.createTextNode('影像無法載入'))">` : ''}<span>${esc(c.mile || '')} ${fmtDist(Math.max(0, c.along - along))}</span></a>`;
+          return `<a href="${link}" target="_blank" rel="noopener" class="tcam">📹 ${esc(c.mile || '')}<br>${fmtDist(Math.max(0, c.along - along))}</a>`;
         })
         .join('')
     : '<div class="muted">此段無 CCTV 資料</div>';
@@ -863,11 +862,8 @@ function showJamAlert(z, ws, div) {
   if (z.texts.length) parts.push(esc(z.texts.join('；')));
   const cam = nearestCCTV(pointAtAlong(S.active.index, Math.min(z.tailNow ?? z.start, S.active.index.length)));
   if (cam) {
-    const src = safeUrl(cam.image || cam.stream);
-    parts.push(
-      `<a href="${safeUrl(cam.stream || cam.image)}" target="_blank" rel="noopener">📹 ${esc(cam.road)} ${esc(cam.mile)} 即時影像</a>` +
-        (src ? `<br><img class="cctv" src="${src}" alt="CCTV" title="點一下放大／縮小" onclick="this.classList.toggle('big')" onerror="this.remove()">` : ''),
-    );
+    // 影像不自動載入（開車不看影片、省流量）；判斷塞車只用偵測器數據，想看再點
+    parts.push(`<a href="${safeUrl(cam.stream || cam.image)}" target="_blank" rel="noopener">📹 ${esc(cam.road)} ${esc(cam.mile)} 即時影像（停車時再看）</a>`);
   }
   if (div) {
     const dd = div.decisionAlong - S.nav.along;

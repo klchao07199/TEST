@@ -97,7 +97,7 @@ select { padding: 10px; border-radius: 10px; background: #1e293b; color: var(--t
 #alert img.cctv.big { max-height: 50vh; object-fit: contain; }
 #alert a { color: #93c5fd; }
 #tunnelCams { display: flex; gap: 6px; margin-top: 8px; overflow-x: auto; }
-.tcam { flex: 0 0 31%; color: var(--muted); font-size: 11px; text-decoration: none; text-align: center; }
+.tcam { flex: 0 0 31%; color: #93c5fd; font-size: 12px; text-decoration: none; text-align: center; padding: 6px 2px; border: 1px solid var(--line); border-radius: 8px; }
 .tcam img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: #1e293b; display: block; }
 
 /* iPhone 主畫面 App */
