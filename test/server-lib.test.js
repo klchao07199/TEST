@@ -80,3 +80,13 @@ test('歷史路況：同星期同時段平均並可存檔讀回', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('測速速限：只取汽車（小型車）速限', async () => {
+  const { carSpeedLimit } = await import('../lib/cameras.js');
+  assert.equal(carSpeedLimit('110'), 110);
+  assert.equal(carSpeedLimit('小型車110/大型車90'), 110);
+  assert.equal(carSpeedLimit('大型車90 小客車100'), 100);
+  assert.equal(carSpeedLimit('大型車 80、 100'), 100);
+  assert.equal(carSpeedLimit('機車50 汽車60'), 60);
+  assert.equal(carSpeedLimit(''), null);
+});

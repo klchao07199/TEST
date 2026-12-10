@@ -364,3 +364,19 @@ test('公路局公告與看板：只留影響行車的內容、投影到路線�
   // 南下那則方向相反不算；重複看板文字只留一則
   assert.deepEqual(on.map((x) => x.text), ['台3線北上10K封閉外車道進行邊坡工程', '前方事故 回堵2公里']);
 });
+
+test('汽車車速：外側只有大車在跑的車道不代表汽車車速', async () => {
+  const { avgLaneSpeed } = await import('../public/js/core/traffic.js');
+  const { normalizeETag } = await import('../public/js/core/normalize.js');
+  // 內側汽車 100、外側只有聯結車 60 → 汽車車速 100（舊算法會得 80）
+  assert.equal(avgLaneSpeed([{ speed: 100, cars: 10, heavy: 0 }, { speed: 60, cars: 0, heavy: 5 }]), 100);
+  // 依汽車輛數加權
+  assert.equal(avgLaneSpeed([{ speed: 100, cars: 3 }, { speed: 80, cars: 1 }]), 95);
+  // 沒有車種資料 → 各車道平均
+  assert.equal(avgLaneSpeed([{ speed: 100 }, { speed: 60 }]), 80);
+  // ETC：只有大貨車資料的路段不採用
+  const g = { ETags: [{ ETagGantryID: 'A', PositionLon: 121, PositionLat: 24 }, { ETagGantryID: 'B', PositionLon: 121, PositionLat: 24.1 }] };
+  const live = (flows) => ({ ETagPairLives: [{ ETagPairID: 'A-B', Flows: flows }] });
+  assert.equal(normalizeETag(g, null, live([{ VehicleType: 41, SpaceMeanSpeed: 70, VehicleCount: 3 }])).length, 0);
+  assert.equal(normalizeETag(g, null, live([{ VehicleType: 41, SpaceMeanSpeed: 70, VehicleCount: 3 }, { VehicleType: 31, SpaceMeanSpeed: 95, VehicleCount: 9 }]))[0].speed, 95);
+});

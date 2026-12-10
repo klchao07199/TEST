@@ -27,10 +27,20 @@ export const DEFAULTS = {
 const byCls = (cls, freeway, highway, city) => (cls === 'freeway' ? freeway : cls === 'highway' ? highway : city);
 
 /** 平均有效車道速度（TDX 無效值為 -99 或 0 ） */
+/**
+ * 汽車的平均車速：有車種資料時，以各車道「小型車輛數」加權，
+ * 只有大貨車、聯結車在跑的車道（通常是外側車道）不拿來代表汽車車速。
+ * 沒有車種資料或這一分鐘沒有汽車通過，就用各車道平均。
+ */
 export function avgLaneSpeed(lanes) {
-  const v = (lanes || []).map((l) => l.speed).filter((s) => Number.isFinite(s) && s > 0);
-  if (!v.length) return null;
-  return v.reduce((a, b) => a + b, 0) / v.length;
+  const ok = (lanes || []).filter((l) => Number.isFinite(l.speed) && l.speed > 0);
+  if (!ok.length) return null;
+  const withCars = ok.filter((l) => Number.isFinite(l.cars) && l.cars > 0);
+  if (withCars.length) {
+    const n = withCars.reduce((a, l) => a + l.cars, 0);
+    return withCars.reduce((a, l) => a + l.speed * l.cars, 0) / n;
+  }
+  return ok.reduce((a, l) => a + l.speed, 0) / ok.length;
 }
 
 /** 平均有效車道占有率（%），無資料回傳 null */

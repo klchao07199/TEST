@@ -34,6 +34,9 @@ select { padding: 10px; border-radius: 10px; background: #1e293b; color: var(--t
 #results { list-style: none; margin: 0 0 6px; padding: 0; max-height: 40vh; overflow: auto; border-radius: 10px; border: 1px solid var(--line); }
 #results li { padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 14px; background: #1e293b; }
 #results li:hover { background: #273449; }
+#results li.place { display: flex; align-items: center; gap: 8px; }
+#results li.place .pn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#results li.place .pdel { flex: none; background: none; border: 1px solid var(--line); color: #94a3b8; border-radius: 8px; width: 34px; height: 30px; font-size: 14px; }
 
 #weather { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .wx { background: #1e293b; border-radius: 10px; padding: 6px 10px; font-size: 13px; line-height: 1.35; }
@@ -131,3 +134,4 @@ input { -webkit-user-select: text; user-select: text; }
 .pick-actions .btn { flex: 1; padding: 12px; font-size: 16px; }
 body.picking #sheet, body.picking #weather, body.picking #chips, body.picking #results { display: none !important; }
 #pickBtn { white-space: nowrap; }
+@media (max-width: 360px) { #pickBtn .lbl { display: none; } }

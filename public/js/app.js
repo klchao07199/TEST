@@ -278,6 +278,81 @@ function setOrigin(p, name) {
   refreshWeather();
 }
 
+// ---------------------------------------------------------------- 常用目的地（存在手機上）
+const PLACES_KEY = 'f14-places';
+function loadPlaces() {
+  try {
+    const v = JSON.parse(localStorage.getItem(PLACES_KEY) || '[]');
+    return Array.isArray(v) ? v.filter((x) => x && Number.isFinite(x.lon) && Number.isFinite(x.lat) && x.name) : [];
+  } catch {
+    return [];
+  }
+}
+function savePlaces(list) {
+  localStorage.setItem(PLACES_KEY, JSON.stringify(list));
+}
+const samePlace = (a, p) => Math.abs(a.lon - p[0]) < 1e-4 && Math.abs(a.lat - p[1]) < 1e-4;
+
+function saveCurrentDest() {
+  if (!S.dest) return toast('請先選好目的地');
+  const list = loadPlaces();
+  if (list.some((x) => samePlace(x, S.dest))) return toast('這個目的地已經存過了');
+  const name = (prompt('幫這個目的地取個名字（例如：家、公司）', S.destName || '') || '').trim();
+  if (!name) return;
+  list.push({ name, lon: S.dest[0], lat: S.dest[1], addr: S.destName || '' });
+  savePlaces(list);
+  toast(`已儲存「${name}」`);
+  showPlaces();
+}
+
+function showPlaces() {
+  const ul = $('results');
+  const list = loadPlaces();
+  ul.innerHTML = '';
+  if (S.dest && !list.some((x) => samePlace(x, S.dest))) {
+    const li = document.createElement('li');
+    li.innerHTML = `<b>＋ 儲存目前的目的地</b>　<span class="muted">${esc(S.destName || '')}</span>`;
+    li.onclick = saveCurrentDest;
+    ul.appendChild(li);
+  }
+  if (!list.length) {
+    const li = document.createElement('li');
+    li.className = 'muted';
+    li.textContent = '還沒有常用目的地。先搜尋或用地圖選好目的地，再按 ⭐ 儲存。';
+    ul.appendChild(li);
+  }
+  list.forEach((x, i) => {
+    const li = document.createElement('li');
+    li.className = 'place';
+    li.innerHTML = `<span class="pn">⭐ ${esc(x.name)}${x.addr && x.addr !== x.name ? `<span class="muted"> ${esc(x.addr)}</span>` : ''}</span><button class="pdel" title="刪除">✕</button>`;
+    li.onclick = () => {
+      ul.hidden = true;
+      setDest([x.lon, x.lat], x.name);
+      map.setView(ll([x.lon, x.lat]), Math.max(map.getZoom(), 14));
+    };
+    li.querySelector('.pdel').onclick = (e) => {
+      e.stopPropagation();
+      if (!confirm(`刪除「${x.name}」？`)) return;
+      const cur = loadPlaces();
+      cur.splice(i, 1);
+      savePlaces(cur);
+      showPlaces();
+    };
+    ul.appendChild(li);
+  });
+  ul.hidden = false;
+}
+$('favBtn').onclick = () => {
+  if (S.nav) return;
+  const ul = $('results');
+  if (!ul.hidden && ul.querySelector('.place, b')) ul.hidden = true;
+  else showPlaces();
+};
+// 目的地欄位空白時點一下，直接列出常用目的地
+$('dest').addEventListener('focus', () => {
+  if (!S.nav && !$('dest').value.trim() && loadPlaces().length) showPlaces();
+});
+
 $('searchBtn').onclick = () => search('dest', setDest);
 $('dest').addEventListener('keydown', (e) => e.key === 'Enter' && search('dest', setDest));
 $('origin').addEventListener('keydown', (e) => e.key === 'Enter' && search('origin', setOrigin));

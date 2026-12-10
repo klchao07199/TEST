@@ -26,7 +26,7 @@ export function normalizeVDs(staticData, liveData, cls) {
       links.push({
         bearing,
         tol: numeric !== null ? 50 : 89, // 只有 N/S/E/W 這類粗略方向時放寬容許角
-        lanes: (lf.Lanes || []).map((l) => ({ lane: l.LaneID, speed: l.Speed, occ: l.Occupancy })),
+        lanes: (lf.Lanes || []).map((l) => ({ lane: l.LaneID, speed: l.Speed, occ: l.Occupancy, ...vehicleMix(l.Vehicles) })),
       });
     }
     if (!links.length) continue;
@@ -43,6 +43,24 @@ export function normalizeVDs(staticData, liveData, cls) {
     });
   }
   return out;
+}
+
+/**
+ * 車道的車種組成：S = 小型車（汽車）、L = 大型車、T = 聯結車
+ * 回傳 { cars, heavy }（這一分鐘通過的輛數）；沒有車種資料回傳 {}
+ */
+function vehicleMix(v) {
+  const list = Array.isArray(v) ? v : v ? [v] : [];
+  if (!list.length) return {};
+  let cars = 0;
+  let heavy = 0;
+  for (const x of list) {
+    const n = Number(x.Volume);
+    if (!Number.isFinite(n) || n < 0) continue;
+    if (String(x.VehicleType).toUpperCase() === 'S') cars += n;
+    else heavy += n;
+  }
+  return { cars, heavy };
 }
 
 /** 從任意事件物件中找出座標 */
@@ -104,7 +122,8 @@ export function normalizeETag(gantries, pairs, live) {
     if (!s || !e) continue;
     const flows = Array.isArray(l.Flows) ? l.Flows : l.Flows ? [l.Flows] : [];
     // 小客車：國道代碼 31、公路局代碼 3
-    const car = flows.find((f) => Number(f.VehicleType) === 31) || flows.find((f) => Number(f.VehicleType) === 3) || flows[0];
+    // 只用汽車：小客車（國道 31、公路局 3），沒有才用小貨車（32）；大客車、大貨車、聯結車不採用
+    const car = [31, 3, 32].map((t) => flows.find((f) => Number(f.VehicleType) === t)).find(Boolean);
     if (!car) continue;
     const speed = Number(car.SpaceMeanSpeed);
     if (!(speed > 0) || Number(car.VehicleCount) === 0) continue; // 沒有車通過時速度無意義
