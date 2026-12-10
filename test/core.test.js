@@ -1,0 +1,230 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildRouteIndex, projectOnRoute, pointAtAlong, timeAtAlong, offsetPoint, haversine, parseDirection } from '../public/js/core/geo.js';
+import { isAlleyName, analyzeAlleys } from '../public/js/core/alley.js';
+import {
+  matchVDsToRoute,
+  congestionZones,
+  SpeedHistory,
+  markForming,
+  warningState,
+  divergenceAlong,
+  matchETagSegments,
+} from '../public/js/core/traffic.js';
+import { tunnelsFromWays, tunnelLaneReport, tunnelCameras } from '../public/js/core/tunnel.js';
+import { parseCameraDirection, matchCameras, cameraAlerts, cameraMessage } from '../public/js/core/camera.js';
+import { predictSpeed, speedSlope, meetAlong, ZoneTracker, predictedDurations } from '../public/js/core/predict.js';
+
+// 一條往北的直線路線：約 20 km，每 100 m 一點，車速 100 km/h
+const start = [121.0, 24.5];
+const coords = Array.from({ length: 201 }, (_, i) => offsetPoint(start, 0, i * 100));
+const segDur = Array(200).fill(100 / (100 / 3.6));
+const route = () => buildRouteIndex(coords, segDur);
+
+const vd = (along, speed, bearing = 0, id = `V${along}`) => {
+  const p = pointAtAlong(route(), along);
+  return { id, lon: p[0], lat: p[1], cls: 'freeway', road: '國道1號', links: [{ bearing, tol: 50, lanes: [{ lane: 0, speed }, { lane: 1, speed }] }] };
+};
+
+test('幾何：投影與沿線時間', () => {
+  const idx = route();
+  assert.ok(Math.abs(idx.length - 20000) < 5);
+  const p = offsetPoint(pointAtAlong(idx, 5000), 90, 20);
+  const pr = projectOnRoute(idx, p);
+  assert.ok(Math.abs(pr.along - 5000) < 2);
+  assert.ok(Math.abs(pr.dist - 20) < 1);
+  assert.ok(Math.abs(timeAtAlong(idx, 10000) - 360) < 1);
+  assert.ok(Math.abs(haversine(start, offsetPoint(start, 45, 1000)) - 1000) < 1);
+  assert.equal(parseDirection('S'), 180);
+  assert.equal(parseDirection('東'), null);
+});
+
+test('巷弄：路名判斷與首尾接駁例外', () => {
+  assert.ok(isAlleyName('仁愛路四段300巷'));
+  assert.ok(isAlleyName('民生東路五段36巷8弄'));
+  assert.ok(isAlleyName('三十巷'));
+  assert.ok(!isAlleyName('中山高速公路'));
+  assert.ok(!isAlleyName('台北市巷口街')); // 「巷」不在結尾、前面無數字
+  const mk = (names) => ({ legs: [{ steps: names.map((n) => ({ name: n, distance: 100, maneuver: { type: 'turn' } })) }] });
+  assert.equal(analyzeAlleys(mk(['忠孝東路', '敦化南路'])).valid, true);
+  const access = analyzeAlleys(mk(['光復南路200巷', '忠孝東路', '敦化南路', '安和路一段27巷']));
+  assert.equal(access.valid, true);
+  assert.equal(access.accessMeters, 200);
+  const bad = analyzeAlleys(mk(['忠孝東路', '延吉街100巷', '敦化南路']));
+  assert.equal(bad.valid, false);
+  assert.deepEqual(bad.violations, ['延吉街100巷']);
+});
+
+test('路況：同方向才比對，反向偵測器忽略', () => {
+  const m = matchVDsToRoute(route(), [vd(3000, 90, 0), vd(4000, 20, 180)]);
+  assert.equal(m.length, 1);
+  assert.equal(m[0].speed, 90);
+  assert.equal(m[0].key, 'V3000#0');
+});
+
+test('路況：壅塞路段合併', () => {
+  const m = matchVDsToRoute(route(), [vd(8000, 25), vd(9000, 30), vd(15000, 95)]);
+  const z = congestionZones(m);
+  assert.equal(z.length, 1);
+  assert.equal(z[0].kind, 'jam');
+  assert.equal(z[0].minSpeed, 25);
+  assert.ok(z[0].start < 8000 && z[0].end > 9000);
+});
+
+test('突發壅塞：5 分鐘內車速掉 35% 以上 → forming', () => {
+  const h = new SpeedHistory();
+  const idx = route();
+  let m = matchVDsToRoute(idx, [vd(8000, 95)]);
+  markForming(m, h, {}, 1000);
+  m = matchVDsToRoute(idx, [vd(8000, 55)]);
+  markForming(m, h, {}, 1180);
+  assert.equal(m[0].forming, true);
+  const z = congestionZones(m);
+  assert.equal(z[0].kind, 'forming');
+});
+
+test('預警：以分岔交流道時間計算，提前 10 分鐘', () => {
+  const idx = route(); // 100 km/h → 每 km 36 秒
+  const zone = { start: 18000, end: 19000 };
+  // 塞車點 18 km（約 10.8 分鐘後），但分岔點在 9 km（約 5.4 分鐘後）→ 應預警
+  const ws = warningState(idx, zone, 0, 9000, { leadSeconds: 600 });
+  assert.equal(ws.shouldWarn, true);
+  assert.ok(Math.abs(ws.etaDecision - 324) < 2);
+  // 沒有分岔點、塞車 10.8 分鐘後 → 尚不預警
+  assert.equal(warningState(idx, zone, 0, null, { leadSeconds: 600 }).shouldWarn, false);
+});
+
+test('分岔點：替代路線離開原路線的位置', () => {
+  const idx = route();
+  const alt = [...coords.slice(0, 51), ...Array.from({ length: 10 }, (_, i) => offsetPoint(coords[50], 90, (i + 1) * 200))];
+  const d = divergenceAlong(idx, alt, 0);
+  assert.ok(Math.abs(d - 5000) < 150, `分岔點 ${d}`);
+});
+
+test('ETC 門架：起訖都在路線上且順向才採用', () => {
+  const idx = route();
+  const seg = (a, b) => ({ id: `${a}-${b}`, from: pointAtAlong(idx, a), to: pointAtAlong(idx, b), speed: 40 });
+  const m = matchETagSegments(idx, [seg(2000, 6000), seg(9000, 7000)]);
+  assert.equal(m.length, 1);
+  assert.ok(Math.abs(m[0].startAlong - 2000) < 2);
+});
+
+test('隧道：只取同方向那一孔，並建議較快車道', () => {
+  const idx = route();
+  const geomFwd = Array.from({ length: 11 }, (_, i) => pointAtAlong(idx, 6000 + i * 200));
+  const geomRev = [...geomFwd].reverse().map((p) => offsetPoint(p, 90, 40));
+  const t = tunnelsFromWays(idx, [
+    { geometry: geomFwd, tags: { name: '雪山隧道', tunnel: 'yes', oneway: 'yes', lanes: '2' } },
+    { geometry: geomRev, tags: { name: '雪山隧道', tunnel: 'yes', oneway: 'yes' } },
+  ]);
+  assert.equal(t.length, 1);
+  assert.ok(Math.abs(t[0].start - 6000) < 5 && Math.abs(t[0].end - 8000) < 5);
+  const v = { ...vd(7000, 0), links: [{ bearing: 0, tol: 50, lanes: [{ lane: 0, speed: 78 }, { lane: 1, speed: 60 }] }] };
+  const rep = tunnelLaneReport(t[0], matchVDsToRoute(idx, [v]));
+  assert.equal(rep.recommend.label, '左車道');
+  assert.match(rep.advice, /左車道/);
+  const close = { ...v, links: [{ bearing: 0, tol: 50, lanes: [{ lane: 0, speed: 70 }, { lane: 1, speed: 68 }] }] };
+  assert.equal(tunnelLaneReport(t[0], matchVDsToRoute(idx, [close])).recommend, null);
+});
+
+test('測速照相：方向解析、比對、1 km / 300 m 各播報一次', () => {
+  assert.equal(parseCameraDirection('南向北'), 0);
+  assert.equal(parseCameraDirection('北上'), 0);
+  assert.equal(parseCameraDirection('南下'), 180);
+  assert.equal(parseCameraDirection('往東'), 90);
+  assert.equal(parseCameraDirection('雙向'), null);
+  const idx = route();
+  const p = pointAtAlong(idx, 5000);
+  const cams = matchCameras(idx, [
+    { lon: p[0], lat: p[1], limit: 100, dir: 0 },
+    { lon: p[0], lat: p[1], limit: 100, dir: 180 }, // 對向
+  ]);
+  assert.equal(cams.length, 1);
+  const ann = new Set();
+  assert.equal(cameraAlerts(cams, 3500, ann).length, 0);
+  assert.equal(cameraAlerts(cams, 4100, ann).length, 1);
+  assert.equal(cameraAlerts(cams, 4200, ann).length, 0);
+  const a = cameraAlerts(cams, 4750, ann);
+  assert.equal(a[0].threshold, 300);
+  assert.equal(cameraMessage(cams[0], 250), '前方 250 公尺 測速照相，速限 100');
+});
+
+test('預測：近段即時、中段趨勢、遠段混合歷史', () => {
+  assert.equal(predictSpeed(80, -0.05, 600, 50), 80);
+  const mid = predictSpeed(80, -0.02, 1800, 50); // 斜率 -0.02 km/h/s × 1200 s × 0.6
+  assert.ok(Math.abs(mid - (80 - 0.02 * 1200 * 0.6)) < 0.01);
+  const far = predictSpeed(80, 0, 5400, 40);
+  assert.equal(far, 40);
+  const s = speedSlope([{ t: 0, speed: 90 }, { t: 300, speed: 75 }, { t: 600, speed: 60 }], 600);
+  assert.ok(Math.abs(s + 0.05) < 1e-9);
+});
+
+test('預測：遠段歷史會拉長行車時間，近段不受影響', () => {
+  // 慢速路線（10 km/h）：18 km 處要 6480 秒後才到 → 遠段
+  const slow = Array(200).fill(36);
+  const idx = buildRouteIndex(coords, slow);
+  const near = matchVDsToRoute(idx, [vd(500, 10)]);
+  near[0].hist = [5];
+  const d1 = predictedDurations(idx, slow, near);
+  assert.ok(Math.abs(d1.reduce((a, b) => a + b, 0) - 7200) < 1e-6); // 近段用即時 10 km/h，不看歷史
+  const far = matchVDsToRoute(idx, [vd(18000, 10)]);
+  far[0].hist = [10, 10, 10, 5]; // 第 4 個時段（90~120 分鐘後）歷史上只有 5 km/h
+  const d2 = predictedDurations(idx, slow, far);
+  assert.ok(d2.reduce((a, b) => a + b, 0) > slow.reduce((a, b) => a + b, 0) + 60);
+  assert.ok(far[0].predicted < 10);
+});
+
+test('車陣尾巴：往後延伸時提早碰到', () => {
+  const idx = route(); // 27.8 m/s
+  const meet = meetAlong(idx, 0, 10000, 5); // 車尾每秒往後 5 m
+  // 相遇：t = a/27.78 = (10000-a)/5 → a ≈ 8475
+  assert.ok(Math.abs(meet - 8475) < 20, `相遇點 ${meet}`);
+  assert.equal(meetAlong(idx, 0, 10000, 0), 10000);
+  const tr = new ZoneTracker();
+  tr.update([{ start: 10000, end: 11000 }], 0);
+  const z = [{ start: 9400, end: 11000 }];
+  tr.update(z, 120);
+  assert.ok(Math.abs(z[0].growthMps - 5) < 0.01);
+});
+
+test('隧道 CCTV：只取隧道內、同方向的鏡頭', () => {
+  const idx = route();
+  const t = { start: 6000, end: 8000 };
+  const at = (a, dir, id) => ({ id, lon: pointAtAlong(idx, a)[0], lat: pointAtAlong(idx, a)[1], dir });
+  const cams = tunnelCameras(idx, t, [at(7000, 0, 'in'), at(7500, 180, 'opposite'), at(12000, 0, 'far'), at(6500, null, 'nodir')]);
+  assert.deepEqual(cams.map((c) => c.id), ['nodir', 'in']);
+});
+
+test('隧道備援：由隧道內偵測器推得隧道，無資料時用洞口前偵測器', async () => {
+  const { tunnelsFromVDs, mergeTunnelLists } = await import('../public/js/core/tunnel.js');
+  const idx = route();
+  const mk = (a, loc, l0, l1) => ({ ...vd(a, 0), loc, links: [{ bearing: 0, tol: 50, lanes: [{ lane: 0, speed: l0 }, { lane: 1, speed: l1 }] }] });
+  const m = matchVDsToRoute(idx, [mk(5000, 1, 90, 70), mk(8000, 4, 80, 60), mk(9000, 4, 82, 62), mk(15000, 4, 50, 50)]);
+  const t = tunnelsFromVDs(m);
+  assert.equal(t.length, 2);
+  assert.ok(Math.abs(t[0].start - 7700) < 2 && Math.abs(t[0].end - 9300) < 2);
+  assert.equal(mergeTunnelLists([{ start: 7600, end: 9500 }], t).length, 2);
+  // 隧道內無偵測器 → 用洞口前（5 km 處）偵測器
+  const rep = tunnelLaneReport({ start: 5800, end: 6500 }, m);
+  assert.equal(rep.basis, '洞口前偵測器');
+  assert.equal(rep.recommend.label, '左車道');
+});
+
+test('個人行車紀錄：格子鍵值、沿路線比對、不觸發即時警告', async () => {
+  const { cellKey, parseCellKey, TraceRecorder, traceMatches } = await import('../public/js/core/trace.js');
+  const k = cellKey(121.5, 25.04, 2);
+  const p = parseCellKey(k);
+  assert.ok(Math.abs(p.lon - 121.5) < 0.002 && p.bearing === 0);
+  const rec = new TraceRecorder();
+  rec.add(121.5, 25.04, 0, 10);
+  rec.add(121.5, 25.04, 0, 20);
+  assert.deepEqual(rec.drain().map((x) => [x.k, x.v]), [[k, 15]]);
+  const idx = route();
+  const at = pointAtAlong(idx, 5000);
+  const cells = new Map([[cellKey(at[0], at[1], 0), [8, 8]]]);
+  const m = traceMatches(idx, cells);
+  assert.ok(m.length >= 1 && m[0].historical);
+  assert.equal(congestionZones(m).length, 0); // 歷史常塞不跳即時警告
+  const d = predictedDurations(idx, segDur, m);
+  assert.ok(d.reduce((a, b) => a + b, 0) > segDur.reduce((a, b) => a + b, 0) + 60); // 但會拉長行車時間
+});

@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>F14 交通疏通導航</title>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+  <div id="map"></div>
+
+  <header id="top">
+    <div class="row">
+      <input id="origin" placeholder="起點（留空 = 目前位置，輸入後按 Enter）" autocomplete="off" />
+    </div>
+    <div class="row">
+      <input id="dest" placeholder="目的地：地址、地標或「緯度,經度」，也可點地圖" autocomplete="off" />
+      <button id="searchBtn" class="btn primary">搜尋</button>
+    </div>
+    <ul id="results" hidden></ul>
+    <div id="weather">
+      <div class="wx" id="wxHere"><span class="lbl">目前位置</span><span class="val">定位中…</span></div>
+      <div class="wx" id="wxDest"><span class="lbl">目的地（抵達時）</span><span class="val">—</span></div>
+    </div>
+    <div id="chips">
+      <span class="chip" id="srcChip">路況：檢查中…</span>
+      <span class="chip" id="camChip">測速：—</span>
+    </div>
+  </header>
+
+  <section id="alert" hidden>
+    <div class="alert-title" id="alertTitle"></div>
+    <div class="alert-body" id="alertBody"></div>
+    <div class="alert-actions">
+      <button id="altAccept" class="btn danger" hidden>改走替代路線</button>
+      <button id="altDismiss" class="btn">知道了</button>
+    </div>
+  </section>
+
+  <section id="tunnel" hidden>
+    <div class="tunnel-title" id="tunnelTitle"></div>
+    <div id="laneBars"></div>
+    <div class="tunnel-advice" id="tunnelAdvice"></div>
+    <div id="tunnelCams"></div>
+  </section>
+
+  <div id="camBadge" hidden></div>
+
+  <section id="sheet">
+    <div id="planView">
+      <div id="routeList" class="muted">設定目的地後按「規劃路線」。路線一律避開巷、弄。</div>
+      <div class="actions">
+        <button id="planBtn" class="btn primary" disabled>規劃路線</button>
+        <button id="navBtn" class="btn go" disabled>開始導航</button>
+        <button id="simBtn" class="btn" disabled>模擬行駛</button>
+        <select id="simSpeed" title="模擬倍速">
+          <option value="4">×4</option>
+          <option value="8" selected>×8</option>
+          <option value="16">×16</option>
+        </select>
+      </div>
+    </div>
+    <div id="navView" hidden>
+      <div id="nextTurn"><span id="nextDist"></span><span id="nextText"></span></div>
+      <div id="navStats">
+        <div><b id="remTime">—</b><small>剩餘時間</small></div>
+        <div><b id="remDist">—</b><small>剩餘距離</small></div>
+        <div><b id="eta">—</b><small>預計抵達</small></div>
+        <div><b id="curSpeed">—</b><small>目前車速</small></div>
+      </div>
+      <div id="aheadList"></div>
+      <div class="actions">
+        <button id="muteBtn" class="btn">🔊 語音開</button>
+        <button id="stopBtn" class="btn danger">結束導航</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="toast" hidden></div>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

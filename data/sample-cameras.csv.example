@@ -1,0 +1,2 @@
+CityName,RegionName,Address,DeptNm,BranchNm,Longitude,Latitude,direct,limit
+範例市,範例區,範例路一段（格式範例，非真實位置）,範例分局,範例派出所,121.000000,24.000000,南向北,50

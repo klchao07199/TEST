@@ -1,0 +1,97 @@
+:root {
+  --bg: #0f172a;
+  --panel: rgba(15, 23, 42, 0.94);
+  --line: #334155;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --blue: #3b82f6;
+  --green: #22c55e;
+  --red: #ef4444;
+  --orange: #f97316;
+  --purple: #a855f7;
+  --yellow: #facc15;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font-family: -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+#map { position: fixed; inset: 0; z-index: 0; }
+
+#top { position: fixed; top: 0; left: 0; right: 0; z-index: 1000; padding: calc(8px + env(safe-area-inset-top)) 10px 8px;
+  background: var(--panel); border-bottom: 1px solid var(--line); }
+.row { display: flex; gap: 6px; margin-bottom: 6px; }
+input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: #1e293b; color: var(--text); font-size: 16px; }
+.btn { padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: #1e293b; color: var(--text);
+  font-size: 15px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn.primary { background: var(--blue); border-color: var(--blue); }
+.btn.go { background: var(--green); border-color: var(--green); color: #052e16; }
+.btn.danger { background: var(--red); border-color: var(--red); }
+select { padding: 10px; border-radius: 10px; background: #1e293b; color: var(--text); border: 1px solid var(--line); font-size: 15px; }
+
+#results { list-style: none; margin: 0 0 6px; padding: 0; max-height: 40vh; overflow: auto; border-radius: 10px; border: 1px solid var(--line); }
+#results li { padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 14px; background: #1e293b; }
+#results li:hover { background: #273449; }
+
+#weather { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.wx { background: #1e293b; border-radius: 10px; padding: 6px 10px; font-size: 13px; line-height: 1.35; }
+.wx .lbl { display: block; color: var(--muted); font-size: 11px; }
+.wx .hint { display: block; color: var(--yellow); font-size: 12px; }
+#chips { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.chip { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: #1e293b; border: 1px solid var(--line); color: var(--muted); }
+.chip.live { color: #bbf7d0; border-color: #166534; }
+.chip.demo { color: #fde68a; border-color: #a16207; }
+
+#alert { position: fixed; z-index: 1100; left: 10px; right: 10px; top: calc(var(--top-h, 200px) + 8px); padding: 12px 14px; border-radius: 14px;
+  background: #450a0a; border: 2px solid var(--red); box-shadow: 0 10px 30px rgba(0,0,0,.5); animation: pulse 1.2s ease-in-out 3; }
+#alert.forming { background: #431407; border-color: var(--orange); }
+#alert.info { background: #172554; border-color: var(--blue); animation: none; }
+.alert-title { font-size: 18px; font-weight: 800; margin-bottom: 4px; }
+.alert-body { font-size: 14px; line-height: 1.5; }
+.alert-actions { display: flex; gap: 8px; margin-top: 10px; justify-content: flex-end; }
+@keyframes pulse { 50% { transform: scale(1.02); } }
+
+#tunnel { position: fixed; z-index: 1050; right: 10px; top: calc(var(--top-h, 200px) + 8px); width: min(300px, calc(100% - 20px)); padding: 10px 12px; border-radius: 14px;
+  background: var(--panel); border: 1px solid var(--line); }
+#alert:not([hidden]) ~ #tunnel { top: auto; bottom: 230px; }
+.tunnel-title { font-weight: 700; margin-bottom: 6px; }
+#laneBars { display: flex; gap: 8px; align-items: flex-end; height: 90px; }
+.lane { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; font-size: 12px; }
+.lane .bar { width: 100%; border-radius: 6px 6px 0 0; background: #475569; transition: height .4s; }
+.lane.best .bar { background: var(--green); }
+.lane .spd { font-weight: 800; font-size: 15px; }
+.tunnel-advice { margin-top: 6px; font-size: 13px; color: #bbf7d0; }
+
+#camBadge { position: fixed; z-index: 1060; left: 10px; bottom: 240px; padding: 10px 14px; border-radius: 50px; font-weight: 800;
+  background: #fff; color: #111; border: 5px solid var(--red); box-shadow: 0 4px 16px rgba(0,0,0,.4); }
+
+#sheet { position: fixed; z-index: 1000; left: 0; right: 0; bottom: 0; max-height: 46vh; overflow: auto;
+  padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); }
+.actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.muted { color: var(--muted); font-size: 14px; }
+.route { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; margin-bottom: 6px; cursor: pointer; font-size: 14px; }
+.route.sel { border-color: var(--blue); background: #172554; }
+.route.bad { opacity: .6; border-style: dashed; }
+.route .t { font-size: 18px; font-weight: 800; }
+.route .tags { margin-top: 3px; display: flex; flex-wrap: wrap; gap: 4px; }
+.tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: #334155; }
+.tag.red { background: #7f1d1d; } .tag.orange { background: #7c2d12; } .tag.green { background: #14532d; } .tag.purple { background: #581c87; }
+
+#nextTurn { display: flex; gap: 10px; align-items: baseline; font-size: 20px; font-weight: 800; }
+#nextDist { color: var(--green); white-space: nowrap; }
+#navStats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px; text-align: center; }
+#navStats b { display: block; font-size: 17px; }
+#navStats small { color: var(--muted); font-size: 11px; }
+#aheadList { margin-top: 6px; font-size: 13px; }
+#aheadList div { padding: 3px 0; border-top: 1px dashed var(--line); }
+
+#toast { position: fixed; z-index: 1200; left: 50%; transform: translateX(-50%); bottom: 50vh; background: #000c; padding: 8px 14px;
+  border-radius: 10px; font-size: 14px; max-width: 90%; }
+
+.cam-icon { font-size: 20px; text-shadow: 0 0 3px #fff; }
+.me-icon { width: 22px; height: 22px; border-radius: 50%; background: var(--blue); border: 4px solid #fff; box-shadow: 0 0 0 4px rgba(59,130,246,.35); }
+#alert img.cctv { width: 100%; max-height: 180px; object-fit: cover; border-radius: 8px; margin-top: 6px; }
+#alert a { color: #93c5fd; }
+#tunnelCams { display: flex; gap: 6px; margin-top: 8px; overflow-x: auto; }
+.tcam { flex: 0 0 31%; color: var(--muted); font-size: 11px; text-decoration: none; text-align: center; }
+.tcam img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: #1e293b; display: block; }

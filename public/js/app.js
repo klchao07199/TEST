@@ -1,0 +1,778 @@
+// F14 交通疏通導航 — 主程式
+/* global L */
+import { CONFIG } from './config.js';
+import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
+import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.js';
+import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tunnelLaneReport, tunnelCameras } from './core/tunnel.js';
+import { matchCameras, cameraAlerts, cameraMessage } from './core/camera.js';
+import { instruction, fmtDist, fmtDur, fmtClock } from './core/instructions.js';
+import { ZoneTracker, meetAlong } from './core/predict.js';
+import { TraceRecorder } from './core/trace.js';
+import * as api from './services/api.js';
+import { planRoutes, evaluate, findDiversion } from './services/planner.js';
+import { makeDemoVDs, resetDemoClock } from './services/demo.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? esc(u) : '');
+
+// ---------------------------------------------------------------- 狀態
+const S = {
+  pos: null, // [lon, lat]
+  heading: null,
+  speedKmh: null,
+  origin: null, // 使用者指定起點（null = 目前位置）
+  dest: null,
+  destName: '',
+  routes: [],
+  active: null,
+  live: false, // 是否取得國道即時資料（否則使用模擬路況）
+  ctx: { vds: [], etag: [], incidents: [], history: new SpeedHistory(), trace: new Map(), now: Date.now() },
+  recorder: new TraceRecorder(), // 個人行車紀錄
+  cctv: [],
+  osm: { tunnels: [], cameras: [] },
+  govCams: [],
+  nav: null, // 導航中狀態
+  muted: false,
+  demoAnchor: null, // 模擬路況的 VD 位置依附的路線
+};
+
+// ---------------------------------------------------------------- 地圖
+const map = L.map('map', { zoomControl: false }).setView([25.04, 121.55], 12);
+L.tileLayer(CONFIG.tileUrl, { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+const layers = {
+  routes: L.layerGroup().addTo(map),
+  overlay: L.layerGroup().addTo(map),
+  cams: L.layerGroup().addTo(map),
+};
+const meMarker = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="me-icon"></div>', iconSize: [22, 22] }) });
+let destMarker = null;
+const ll = (p) => [p[1], p[0]];
+
+// ---------------------------------------------------------------- 小工具
+function toast(msg, ms = 3000) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), ms);
+}
+
+const speech = { last: new Map() };
+function speak(text, { key, minGapMs = 0, urgent = false } = {}) {
+  if (key) {
+    const t = speech.last.get(key) || 0;
+    if (Date.now() - t < minGapMs) return;
+    speech.last.set(key, Date.now());
+  }
+  if (S.muted || !('speechSynthesis' in window)) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'zh-TW';
+  u.rate = 1.05;
+  const v = speechSynthesis.getVoices().find((x) => /zh[-_]TW/i.test(x.lang));
+  if (v) u.voice = v;
+  if (urgent) speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+
+const clock = () => (S.nav?.sim ? S.nav.sim.clock() : Date.now());
+const here = () => S.origin || S.pos;
+
+// ---------------------------------------------------------------- 定位
+function startGeolocation() {
+  if (!('geolocation' in navigator)) {
+    $('wxHere').querySelector('.val').textContent = '此裝置不支援定位';
+    return;
+  }
+  navigator.geolocation.watchPosition(
+    (p) => {
+      const pos = [p.coords.longitude, p.coords.latitude];
+      const first = !S.pos;
+      S.pos = pos;
+      if (Number.isFinite(p.coords.heading)) S.heading = p.coords.heading;
+      if (Number.isFinite(p.coords.speed)) S.speedKmh = p.coords.speed * 3.6;
+      if (first) {
+        map.setView(ll(pos), 14);
+        refreshWeather();
+        updateButtons();
+      }
+      if (!S.nav?.sim) {
+        meMarker.setLatLng(ll(pos)).addTo(map);
+        if (S.nav) onPosition(pos, S.speedKmh);
+      }
+    },
+    (e) => {
+      $('wxHere').querySelector('.val').textContent = `無法定位（${e.message}），可在「起點」輸入地點`;
+    },
+    { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 },
+  );
+}
+
+// ---------------------------------------------------------------- 天氣
+function wxHTML(w, extra = '') {
+  if (!w) return '—';
+  const hints = (w.hints || []).map((h) => `<span class="hint">⚠ ${h}</span>`).join('');
+  return `${w.icon} ${w.text} ${w.temp}°C${extra}${hints}`;
+}
+
+async function refreshWeather() {
+  const p = here();
+  if (p) {
+    try {
+      const w = await api.fetchWeather(p);
+      $('wxHere').querySelector('.val').innerHTML = wxHTML(w.now, `　體感 ${w.now.feels}° 風 ${w.now.wind} km/h`);
+    } catch {
+      $('wxHere').querySelector('.val').textContent = '天氣暫時無法取得，30 秒後重試';
+      clearTimeout(refreshWeather.retry);
+      refreshWeather.retry = setTimeout(refreshWeather, 30_000);
+    }
+  }
+  if (S.dest) {
+    const r = S.active;
+    const remaining = r ? r.index.duration - (S.nav ? timeAtAlong(r.index, S.nav.along) : 0) : 0;
+    const arrive = new Date(clock() + remaining * 1000);
+    try {
+      const w = await api.fetchWeather(S.dest, arrive);
+      const at = w.at || w.now;
+      const lbl = $('wxDest').querySelector('.lbl');
+      lbl.textContent = r ? `目的地（${fmtClock(arrive)} 抵達時）` : '目的地（目前）';
+      $('wxDest').querySelector('.val').innerHTML = wxHTML(at, at.precipProb !== undefined ? `　降雨 ${at.precipProb}%` : '');
+    } catch {
+      $('wxDest').querySelector('.val').textContent = '天氣暫時無法取得';
+    }
+  }
+}
+setInterval(refreshWeather, CONFIG.weatherRefreshMs);
+
+// ---------------------------------------------------------------- 搜尋目的地
+async function search(inputId, onPick) {
+  const q = $(inputId).value.trim();
+  if (!q) return;
+  const ul = $('results');
+  ul.innerHTML = '<li>搜尋中…</li>';
+  ul.hidden = false;
+  try {
+    const res = await api.geocode(q, S.pos);
+    ul.innerHTML = '';
+    if (!res.length) ul.innerHTML = '<li>找不到地點</li>';
+    for (const r of res) {
+      const li = document.createElement('li');
+      li.textContent = r.name;
+      li.onclick = () => {
+        ul.hidden = true;
+        onPick([r.lon, r.lat], r.name.split(',')[0]);
+      };
+      ul.appendChild(li);
+    }
+  } catch (e) {
+    ul.innerHTML = `<li>搜尋失敗：${e.message}</li>`;
+  }
+}
+
+function setDest(p, name) {
+  S.dest = p;
+  S.destName = name;
+  $('dest').value = name;
+  if (destMarker) destMarker.remove();
+  destMarker = L.marker(ll(p)).addTo(map).bindPopup(esc(name));
+  updateButtons();
+  refreshWeather();
+}
+
+function setOrigin(p, name) {
+  S.origin = p;
+  $('origin').value = name;
+  meMarker.setLatLng(ll(p)).addTo(map);
+  map.setView(ll(p), 13);
+  updateButtons();
+  refreshWeather();
+}
+
+$('searchBtn').onclick = () => search('dest', setDest);
+$('dest').addEventListener('keydown', (e) => e.key === 'Enter' && search('dest', setDest));
+$('origin').addEventListener('keydown', (e) => e.key === 'Enter' && search('origin', setOrigin));
+$('origin').addEventListener('input', () => {
+  if (!$('origin').value.trim()) {
+    S.origin = null;
+    updateButtons();
+  }
+});
+map.on('click', (e) => {
+  if (S.nav) return;
+  setDest([e.latlng.lng, e.latlng.lat], `地圖選點 ${e.latlng.lat.toFixed(5)},${e.latlng.lng.toFixed(5)}`);
+});
+
+function updateButtons() {
+  $('planBtn').disabled = !(here() && S.dest);
+  const ok = Boolean(S.active?.alley.valid);
+  $('navBtn').disabled = !ok || !S.pos;
+  $('simBtn').disabled = !ok;
+}
+
+// ---------------------------------------------------------------- 路況資料
+function setLive(live, why = '') {
+  S.live = live;
+  const chip = $('srcChip');
+  chip.textContent = live ? `路況：${S.sourceName || '國道'}即時` : `路況：模擬資料${why ? `（${why}）` : ''}`;
+  chip.className = `chip ${live ? 'live' : 'demo'}`;
+}
+
+async function loadStatus() {
+  const st = await api.fetchStatus();
+  S.sourceName = (st.source || '').replace(/（.*）/, '');
+  if (st.offline) return setLive(false, '未連上伺服器');
+  // 伺服器剛啟動時可能尚未抓到資料，仍先嘗試即時資料
+  setLive(st.live || !st.health?.vd, st.live ? '' : st.health?.vd?.error ? '國道資料取得失敗' : '');
+}
+
+/** 依目前路線範圍更新 VD / ETC / 事件；取不到即時資料時改用模擬路況 */
+async function refreshTraffic(bbox) {
+  S.ctx.now = clock();
+  // 個人行車紀錄每 10 分鐘重讀一次（換時段時預測跟著變）
+  if (!S.traceAt || Date.now() - S.traceAt > 600_000 || S.traceBox !== bbox.join()) {
+    S.traceAt = Date.now();
+    S.traceBox = bbox.join();
+    S.ctx.trace = await api.fetchTrace(bbox);
+  }
+  if (S.live) {
+    try {
+      const [vds, etag, incidents] = await Promise.all([api.fetchVDs(bbox), api.fetchETag(bbox), api.fetchIncidents(bbox)]);
+      S.ctx.vds = vds;
+      S.ctx.etag = etag;
+      S.ctx.incidents = incidents;
+      return true;
+    } catch (e) {
+      setLive(false, '國道資料取得失敗');
+      toast(`即時路況取得失敗，改用模擬：${e.message}`, 5000);
+    }
+  }
+  if (S.demoAnchor) S.ctx.vds = makeDemoVDs(S.demoAnchor.index, S.demoAnchor.tunnels || [], { now: S.ctx.now });
+  S.ctx.etag = [];
+  S.ctx.incidents = [];
+  return false;
+}
+
+/** OSM 隧道、測速照相 + 政府測速資料 */
+async function loadRouteFeatures(bbox) {
+  const [osm, gov, cctv] = await Promise.all([
+    api.fetchOsmFeatures(bbox).catch(() => ({ tunnels: [], cameras: [] })),
+    api.fetchGovCameras(bbox),
+    api.fetchCCTV(bbox),
+  ]);
+  S.cctv = cctv;
+  S.osm = osm;
+  S.govCams = gov;
+  const n = gov.length + osm.cameras.length;
+  $('camChip').textContent = `測速：${gov.length ? `政府資料 ${gov.length}` : ''}${gov.length && osm.cameras.length ? ' + ' : ''}${osm.cameras.length ? `OSM ${osm.cameras.length}` : ''}${n ? ' 筆' : '無資料'}`;
+}
+
+function decorate(r) {
+  r.tunnels = tunnelsFromWays(r.index, S.osm.tunnels);
+  if (!r.tunnels.length) r.tunnels = tunnelsFromOsrm(r.index, r.raw);
+  r.tunnels = mergeTunnelLists(r.tunnels, tunnelsFromVDs(r.matches)); // OSM 查不到時，用隧道內偵測器補上
+  for (const t of r.tunnels) t.cams = tunnelCameras(r.index, t, S.cctv);
+  // 政府資料優先，其次 OSM
+  r.cameras = matchCameras(r.index, [...S.govCams, ...S.osm.cameras]);
+  return r;
+}
+
+// ---------------------------------------------------------------- 規劃
+const deps = { fetchRoutes: api.fetchRoutes };
+
+async function plan() {
+  const from = here();
+  if (!from || !S.dest) return;
+  $('planBtn').disabled = true;
+  $('routeList').innerHTML = '規劃中…（取得路線、即時路況、隧道與測速資料）';
+  try {
+    const bbox = bboxOf([from, S.dest], 0.08);
+    const [, gotLive] = await Promise.all([loadRouteFeatures(bbox), refreshTraffic(bbox)]);
+    if (!gotLive) {
+      S.ctx.vds = []; // 模擬路況等選定路線後再放
+      S.demoAnchor = null;
+    }
+    const { routes, best } = await planRoutes(from, S.dest, S.ctx, deps);
+    S.routes = routes.map(decorate);
+    S.active = best;
+    if (!gotLive && best) {
+      // 模擬路況：偵測器放在採用的路線上（被排除的巷弄路線不放）
+      S.demoAnchor = best;
+      resetDemoClock();
+      await refreshTraffic(bbox);
+      S.routes.forEach((r) => evaluate(r, S.ctx));
+    }
+    renderRoutes();
+    if (!best) {
+      const msg = '找不到不經過巷弄的路線，請改選附近大馬路上的地點';
+      toast(msg, 8000);
+      speak(msg);
+    }
+    refreshWeather();
+  } catch (e) {
+    $('routeList').innerHTML = `<span class="muted">規劃失敗：${e.message}</span>`;
+  } finally {
+    updateButtons();
+    $('planBtn').disabled = false;
+  }
+}
+$('planBtn').onclick = plan;
+
+function zoneLabel(z) {
+  if (z.kind === 'incident') return `事故/施工${z.texts[0] ? '：' + esc(z.texts[0]) : ''}`;
+  if (z.kind === 'forming') return `突發壅塞形成中（${z.avgSpeed} km/h 且急降）`;
+  return `壅塞 ${z.avgSpeed} km/h`;
+}
+
+function renderRoutes() {
+  const list = $('routeList');
+  list.innerHTML = '';
+  if (!S.routes.length) {
+    list.textContent = '沒有可用路線';
+    return;
+  }
+  S.routes.forEach((r, i) => {
+    const div = document.createElement('div');
+    div.className = `route${r === S.active ? ' sel' : ''}${r.alley.valid ? '' : ' bad'}`;
+    const delay = r.trafficDuration - r.baseDuration;
+    const tags = [];
+    if (!r.alley.valid) tags.push(`<span class="tag red">經過巷弄：${esc(r.alley.violations.slice(0, 2).join('、'))}（不採用）</span>`);
+    else tags.push('<span class="tag green">無巷弄</span>');
+    if (r.alley.accessMeters > 0) tags.push(`<span class="tag">起訖點巷弄接駁 ${Math.round(r.alley.accessMeters)} m</span>`);
+    if (delay > 60) tags.push(`<span class="tag orange">路況延誤 +${fmtDur(delay)}</span>`);
+    r.zones.forEach((z) => tags.push(`<span class="tag ${z.kind === 'jam' ? 'red' : z.kind === 'incident' ? 'purple' : 'orange'}">${zoneLabel(z)}</span>`));
+    const tcams = r.tunnels.reduce((a, t) => a + (t.cams?.length || 0), 0);
+    if (tcams) tags.push(`<span class="tag">隧道 CCTV ${tcams} 支</span>`);
+    if (r.tunnels.length) tags.push(`<span class="tag">隧道 ${r.tunnels.length}：${esc(r.tunnels.map((t) => t.name).slice(0, 3).join('、'))}</span>`);
+    tags.push(`<span class="tag">測速 ${r.cameras.length}</span>`);
+    if (r.detour) tags.push('<span class="tag">繞道路線</span>');
+    div.innerHTML = `<span class="t">${fmtDur(r.trafficDuration)}</span>　${fmtDist(r.raw.distance)}${i === 0 && r.alley.valid ? '　★最快' : ''}<div class="tags">${tags.join('')}</div>`;
+    div.onclick = () => {
+      if (!r.alley.valid) return toast('此路線經過巷弄，依設定不採用');
+      S.active = r;
+      renderRoutes();
+      updateButtons();
+      refreshWeather();
+    };
+    list.appendChild(div);
+  });
+  drawRoutes(true);
+}
+
+function sliceCoords(index, a, b) {
+  const i = segAt(index, a);
+  const j = segAt(index, b);
+  return [pointAtAlong(index, a), ...index.coords.slice(i + 1, j + 1), pointAtAlong(index, b)];
+}
+
+function drawRoutes(fit = false) {
+  layers.routes.clearLayers();
+  layers.overlay.clearLayers();
+  layers.cams.clearLayers();
+  for (const r of S.nav ? [] : S.routes) {
+    if (r === S.active) continue;
+    L.polyline(r.index.coords.map(ll), { color: r.alley.valid ? '#64748b' : '#ef4444', weight: 5, opacity: 0.7, dashArray: r.alley.valid ? null : '6 8' })
+      .on('click', () => r.alley.valid && ((S.active = r), renderRoutes(), updateButtons()))
+      .addTo(layers.routes);
+  }
+  const r = S.active;
+  if (!r) return;
+  const line = L.polyline(r.index.coords.map(ll), { color: '#3b82f6', weight: 7 }).addTo(layers.routes);
+  for (const t of r.tunnels) L.polyline(sliceCoords(r.index, t.start, t.end).map(ll), { color: '#111827', weight: 9, opacity: 0.85 }).bindTooltip(esc(t.name)).addTo(layers.overlay);
+  for (const z of r.zones) {
+    const color = z.kind === 'jam' ? '#ef4444' : z.kind === 'incident' ? '#a855f7' : '#f97316';
+    L.polyline(sliceCoords(r.index, z.start, Math.min(z.end, r.index.length)).map(ll), { color, weight: 9 }).bindTooltip(zoneLabel(z)).addTo(layers.overlay);
+  }
+  for (const c of r.cameras) {
+    L.marker(ll([c.lon, c.lat]), { icon: L.divIcon({ className: 'cam-icon', html: '📷', iconSize: [22, 22] }) })
+      .bindTooltip(`測速照相${c.limit ? ' 速限 ' + c.limit : ''}${c.text ? '<br>' + esc(c.text) : ''}`)
+      .addTo(layers.cams);
+  }
+  if (fit) map.fitBounds(line.getBounds(), { paddingTopLeft: [20, 220], paddingBottomRight: [20, 260] });
+}
+
+// ---------------------------------------------------------------- 導航
+function stepAlongs(r) {
+  const out = [];
+  let hint;
+  for (const leg of r.raw.legs) {
+    for (const s of leg.steps) {
+      const pr = projectOnRoute(r.index, s.maneuver.location, hint);
+      hint = { seg: pr.seg, back: 2, fwd: 5000 };
+      out.push({ step: s, along: pr.along, text: instruction(s) });
+    }
+  }
+  return out;
+}
+
+function activate(r) {
+  S.active = r;
+  S.nav.steps = stepAlongs(r);
+  S.nav.along = 0;
+  S.nav.seg = 0;
+  S.nav.offCount = 0;
+  S.nav.warned = new Map();
+  S.nav.diversions = new Map();
+  S.nav.camAnnounced = new Set();
+  S.nav.tunnelAnnounced = new Set();
+  S.nav.stepAnnounced = new Set();
+  S.nav.tracker = new ZoneTracker();
+  drawRoutes();
+}
+
+async function startNav(sim) {
+  if (!S.active) return;
+  S.nav = { startedAt: Date.now() };
+  if (sim) S.nav.sim = makeSim(Number($('simSpeed').value));
+  if (!S.live) resetDemoClock(clock());
+  activate(S.active);
+  $('planView').hidden = true;
+  $('navView').hidden = false;
+  $('top').querySelectorAll('.row, #results').forEach((el) => (el.hidden = true));
+  try {
+    S.nav.wakeLock = await navigator.wakeLock?.request('screen');
+  } catch {
+    /* 不支援就算了 */
+  }
+  speak(`開始導航，全程${fmtDist(S.active.raw.distance)}，約${fmtDur(S.active.trafficDuration)}。已避開巷弄。`);
+  S.nav.trafficTimer = setInterval(trafficTick, sim ? CONFIG.trafficRefreshMs / Number($('simSpeed').value) : CONFIG.trafficRefreshMs);
+  if (sim) S.nav.sim.start();
+  else if (S.pos) onPosition(S.pos, S.speedKmh);
+  map.setZoom(16);
+}
+
+function stopNav() {
+  if (!S.nav) return;
+  clearInterval(S.nav.trafficTimer);
+  S.nav.sim?.stop();
+  S.nav.wakeLock?.release?.();
+  S.nav = null;
+  speechSynthesis?.cancel();
+  $('planView').hidden = false;
+  $('navView').hidden = true;
+  $('alert').hidden = true;
+  $('tunnel').hidden = true;
+  $('camBadge').hidden = true;
+  $('top').querySelectorAll('.row').forEach((el) => (el.hidden = false));
+  drawRoutes(true);
+  updateButtons();
+}
+
+$('navBtn').onclick = () => startNav(false);
+$('simBtn').onclick = () => startNav(true);
+$('stopBtn').onclick = stopNav;
+$('muteBtn').onclick = () => {
+  S.muted = !S.muted;
+  $('muteBtn').textContent = S.muted ? '🔇 語音關' : '🔊 語音開';
+  if (S.muted) speechSynthesis?.cancel();
+};
+
+/** 模擬行駛：沿路線依引擎速度 × 倍速前進 */
+function makeSim(mult) {
+  let along = 0;
+  let timer = null;
+  let simMs = Date.now();
+  return {
+    clock: () => simMs,
+    start() {
+      timer = setInterval(() => {
+        const r = S.active;
+        if (!r) return;
+        const i = segAt(r.index, along);
+        const segLen = r.index.cum[i + 1] - r.index.cum[i] || 1;
+        const v = Math.min(36, Math.max(5, segLen / (r.index.segDur[i] || 1))); // m/s，依路況
+        along += v * mult;
+        simMs += 1000 * mult;
+        const p = pointAtAlong(r.index, Math.min(along, r.index.length));
+        meMarker.setLatLng(ll(p)).addTo(map);
+        onPosition(p, v * 3.6);
+      }, 1000);
+    },
+    stop() {
+      clearInterval(timer);
+    },
+    jumpTo(a) {
+      along = a;
+    },
+  };
+}
+
+async function trafficTick() {
+  if (!S.nav || !S.active) return;
+  const r = S.active;
+  await refreshTraffic(bboxOf(r.index.coords, 0.03));
+  if (!S.nav || S.active !== r) return;
+  evaluate(r, S.ctx, S.nav.along);
+  S.nav.tracker.update(r.zones, clock() / 1000); // 追蹤車陣尾巴延伸速度
+  drawRoutes();
+  checkJams();
+}
+
+/** 每次位置更新 */
+function onPosition(p, speedKmh) {
+  const n = S.nav;
+  const r = S.active;
+  if (!n || !r) return;
+  const pr = projectOnRoute(r.index, p, { seg: n.seg, back: 30, fwd: 400 });
+  if (pr.dist > CONFIG.offRouteMeters) {
+    n.offCount++;
+    if (n.offCount >= 3 && !n.rerouting) reroute(p, '偏離路線，重新規劃');
+  } else {
+    n.offCount = 0;
+    n.seg = pr.seg;
+    n.along = Math.max(n.along, pr.along);
+  }
+  if (!n.sim) map.panTo(ll(p));
+  else map.panTo(ll(p), { animate: false });
+
+  // 剩餘
+  const remDist = r.index.length - n.along;
+  const remTime = r.index.duration - timeAtAlong(r.index, n.along);
+  $('remDist').textContent = fmtDist(remDist);
+  $('remTime').textContent = fmtDur(remTime);
+  $('eta').textContent = fmtClock(new Date(clock() + remTime * 1000));
+  $('curSpeed').textContent = Number.isFinite(speedKmh) ? `${Math.round(speedKmh)}` : '—';
+
+  if (remDist < 30) {
+    speak('已抵達目的地', { key: 'arrive', minGapMs: 60000 });
+    $('nextText').textContent = '已抵達目的地';
+    $('nextDist').textContent = '';
+    if (n.sim) n.sim.stop();
+    return;
+  }
+
+  // 下一個轉向
+  const next = n.steps.find((s) => s.along > n.along + 5 && s.step.maneuver.type !== 'depart');
+  if (next) {
+    const d = next.along - n.along;
+    $('nextDist').textContent = fmtDist(d);
+    $('nextText').textContent = next.text;
+    for (const th of [1000, 300, 60]) {
+      const key = `${Math.round(next.along)}@${th}`;
+      if (d <= th && !n.stepAnnounced.has(key)) {
+        [1000, 300, 60].filter((x) => x >= th).forEach((x) => n.stepAnnounced.add(`${Math.round(next.along)}@${x}`));
+        if (th === 60 || d > 80) speak(th === 60 ? next.text : `${fmtDist(d)}後，${next.text}`);
+        break;
+      }
+    }
+  }
+
+  // 個人行車紀錄（模擬行駛不記錄，避免汙染資料）
+  if (!n.sim && Number.isFinite(speedKmh)) {
+    const brg = Number.isFinite(S.heading) && speedKmh > 5 ? S.heading : bearingAtAlong(r.index, n.along);
+    S.recorder.add(p[0], p[1], brg, speedKmh);
+  }
+
+  checkCameras();
+  checkTunnels();
+  checkJams();
+  renderAhead();
+}
+setInterval(() => api.postTrace(S.recorder.drain()), 60_000);
+addEventListener('pagehide', () => api.postTrace(S.recorder.drain()));
+
+// ---------------------------------------------------------------- 測速照相
+function checkCameras() {
+  const n = S.nav;
+  const r = S.active;
+  const alerts = cameraAlerts(r.cameras || [], n.along, n.camAnnounced, [1000, 300]);
+  for (const a of alerts) speak(cameraMessage(a.camera, a.distance));
+  const near = (r.cameras || []).find((c) => c.along >= n.along && c.along - n.along <= 1000);
+  const badge = $('camBadge');
+  if (near) {
+    badge.hidden = false;
+    badge.textContent = `📷 ${fmtDist(near.along - n.along)}${near.limit ? `　限速 ${near.limit}` : ''}`;
+  } else badge.hidden = true;
+}
+
+// ---------------------------------------------------------------- 隧道車道
+function checkTunnels() {
+  const n = S.nav;
+  const r = S.active;
+  const t = (r.tunnels || []).find((x) => x.end > n.along && x.start - n.along <= 3000);
+  const box = $('tunnel');
+  if (!t) {
+    box.hidden = true;
+    return;
+  }
+  const rep = tunnelLaneReport(t, r.matches || [], { lane0IsLeft: CONFIG.lane0IsLeft });
+  const inside = n.along >= t.start;
+  box.hidden = false;
+  $('tunnelTitle').textContent = `🚇 ${t.name}　${inside ? '隧道內' : `前方 ${fmtDist(t.start - n.along)}`}　全長 ${fmtDist(t.length)}`;
+  const max = Math.max(100, ...rep.lanes.map((l) => l.speed));
+  $('laneBars').innerHTML = rep.lanes.length
+    ? rep.lanes
+        .map((l) => `<div class="lane${rep.recommend?.laneId === l.laneId ? ' best' : ''}"><span class="spd">${l.speed}</span><div class="bar" style="height:${Math.round((l.speed / max) * 60)}px"></div><span>${l.label}</span></div>`)
+        .join('')
+    : '<div class="muted">無車道偵測資料</div>';
+  // 隧道內多數禁止變換車道：只在進入前建議
+  $('tunnelAdvice').textContent = inside ? '隧道內請勿變換車道，保持車距' : `${rep.advice}${rep.lanes.length ? `（${rep.basis}）` : ''}`;
+  renderTunnelCams(t, n.along);
+  if (!inside) {
+    for (const th of CONFIG.tunnelAdviceMeters) {
+      const key = `${t.id}@${th}`;
+      if (t.start - n.along <= th && !n.tunnelAnnounced.has(key)) {
+        CONFIG.tunnelAdviceMeters.filter((x) => x >= th).forEach((x) => n.tunnelAnnounced.add(`${t.id}@${x}`));
+        const lanesTxt = rep.lanes.map((l) => `${l.label}${l.speed}`).join('，');
+        speak(`前方${fmtDist(t.start - n.along)}進入${t.name}。${lanesTxt ? '車道車速：' + lanesTxt + '公里。' : ''}${rep.recommend ? rep.advice.split('（')[0] + '，請在進隧道前完成變換車道。' : ''}`);
+        break;
+      }
+    }
+  }
+}
+
+/** 隧道內 CCTV 即時影像：顯示前方最近的 3 支（同一組鏡頭不重新載入，避免影像一直閃） */
+function renderTunnelCams(t, along) {
+  const box = $('tunnelCams');
+  const cams = (t.cams || []).filter((c) => c.along >= along - 100).slice(0, 3);
+  const key = `${t.id}:${cams.map((c) => c.id).join(',')}`;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.innerHTML = cams.length
+    ? cams
+        .map((c) => {
+          const src = safeUrl(c.image || c.stream);
+          const link = safeUrl(c.stream || c.image);
+          return `<a href="${link}" target="_blank" rel="noopener" class="tcam">${src ? `<img src="${src}" alt="" loading="lazy" onerror="this.replaceWith(document.createTextNode('影像無法載入'))">` : ''}<span>${esc(c.mile || '')} ${fmtDist(Math.max(0, c.along - along))}</span></a>`;
+        })
+        .join('')
+    : '<div class="muted">此段無 CCTV 資料</div>';
+}
+
+// ---------------------------------------------------------------- 塞車預警與改道
+function checkJams() {
+  const n = S.nav;
+  const r = S.active;
+  if (!n || !r) return;
+  for (const z0 of r.zones || []) {
+    if (z0.end <= n.along) continue;
+    // 車陣尾巴往後延伸時，以「你會碰到車尾的位置」為準
+    const meet = meetAlong(r.index, n.along, Math.max(z0.start, n.along), z0.growthMps || 0);
+    const z = { ...z0, start: meet, tailNow: z0.start };
+    const etaZone = timeAtAlong(r.index, Math.max(z.start, n.along)) - timeAtAlong(r.index, n.along);
+    if (etaZone > TRAFFIC.watchSeconds) continue;
+    // 前方 30 分鐘內有壅塞 → 先背景計算替代路線與決策點（交流道）
+    const div = n.diversions.get(z.id);
+    if (!div) {
+      computeDiversion(z);
+      continue;
+    }
+    if (div.pending) continue;
+    // 替代路線結果超過 3 分鐘就重算，確保省下的時間是最新的
+    if (!n.warned.has(z.id) && clock() - div.at > 180_000) {
+      computeDiversion(z);
+      continue;
+    }
+    const ws = warningState(r.index, z, n.along, div.result?.decisionAlong, { leadSeconds: CONFIG.warnLeadSeconds });
+    if (!ws.shouldWarn || n.warned.has(z.id)) continue;
+    n.warned.set(z.id, true);
+    showJamAlert(z, ws, div.result);
+  }
+}
+
+async function computeDiversion(z) {
+  const n = S.nav;
+  n.diversions.set(z.id, { pending: true });
+  try {
+    const pos = pointAtAlong(S.active.index, n.along);
+    const res = await findDiversion(S.active, pos, n.along, S.dest, S.ctx, deps, CONFIG.minSavingSeconds);
+    if (res) decorate(res.alt);
+    n.diversions.set(z.id, { result: res, at: clock() });
+  } catch (e) {
+    n.diversions.set(z.id, { result: null, error: e.message, at: clock() });
+  }
+  if (!S.nav) return;
+  checkJams();
+}
+
+function showJamAlert(z, ws, div) {
+  const box = $('alert');
+  box.className = z.kind === 'forming' ? 'forming' : '';
+  const what = z.kind === 'incident' ? '事故/施工' : z.kind === 'forming' ? '突發壅塞形成中' : '塞車';
+  const road = z.roads[0] ? `（${z.roads[0]}）` : '';
+  $('alertTitle').textContent = `⚠ 前方 ${fmtDist(ws.etaZone > 0 ? z.start - S.nav.along : 0)} ${what}${road}`;
+  const parts = [`約 ${fmtDur(ws.etaZone)} 後抵達，${z.avgSpeed ? `車速約 ${z.avgSpeed} km/h，` : ''}長度約 ${fmtDist(z.length)}。`];
+  if (z.growthMps > 0.5) parts.push(`車陣尾巴每分鐘往後延伸約 ${Math.round(z.growthMps * 60)} 公尺，已依此推算你碰到車尾的位置。`);
+  if (z.texts.length) parts.push(esc(z.texts.join('；')));
+  const cam = nearestCCTV(pointAtAlong(S.active.index, Math.min(z.tailNow ?? z.start, S.active.index.length)));
+  if (cam) {
+    const src = safeUrl(cam.image || cam.stream);
+    parts.push(
+      `<a href="${safeUrl(cam.stream || cam.image)}" target="_blank" rel="noopener">📹 ${esc(cam.road)} ${esc(cam.mile)} 即時影像</a>` +
+        (src ? `<br><img class="cctv" src="${src}" alt="CCTV" onerror="this.remove()">` : ''),
+    );
+  }
+  if (div) {
+    const dd = div.decisionAlong - S.nav.along;
+    const step = S.nav.steps.find((s) => s.along >= div.decisionAlong - 50);
+    parts.push(`<b>替代路線可省 ${fmtDur(div.saving)}</b>，須在 ${fmtDist(Math.max(0, dd))} 內${step ? `（${step.text.replace(/^.*?，/, '')}附近）` : ''}改道。`);
+    $('altAccept').hidden = false;
+    $('altAccept').textContent = `改走替代路線（省 ${fmtDur(div.saving)}）`;
+    $('altAccept').onclick = () => {
+      box.hidden = true;
+      const p = S.nav.sim ? pointAtAlong(S.active.index, S.nav.along) : S.pos;
+      activate(div.alt);
+      const pr = projectOnRoute(div.alt.index, p);
+      S.nav.along = pr.along;
+      S.nav.seg = pr.seg;
+      S.nav.sim?.jumpTo(pr.along);
+      speak('已改走替代路線');
+      refreshWeather();
+    };
+    speak(`注意，前方${what}，約${fmtDur(ws.etaZone)}後到達。有替代路線可節省${fmtDur(div.saving)}，請在${fmtDist(Math.max(0, dd))}內改道。`, { urgent: true });
+  } else {
+    parts.push('目前沒有更快且不經巷弄的替代路線，建議維持原路線並注意前方車流。');
+    $('altAccept').hidden = true;
+    speak(`注意，前方${what}，約${fmtDur(ws.etaZone)}後到達，目前沒有更快的替代路線。`, { urgent: true });
+  }
+  $('alertBody').innerHTML = parts.join('<br>');
+  box.hidden = false;
+}
+$('altDismiss').onclick = () => ($('alert').hidden = true);
+
+/** 塞車點附近 3 公里內最近的 CCTV */
+function nearestCCTV(p) {
+  let best = null;
+  for (const c of S.cctv) {
+    const d = haversine(p, [c.lon, c.lat]);
+    if (d < 3000 && (!best || d < best.d)) best = { ...c, d };
+  }
+  return best;
+}
+
+async function reroute(p, why) {
+  const n = S.nav;
+  n.rerouting = true;
+  speak(why, { key: 'reroute', minGapMs: 20000 });
+  try {
+    const { best } = await planRoutes(p, S.dest, S.ctx, deps);
+    if (best && S.nav) activate(decorate(best));
+  } catch (e) {
+    toast(`重新規劃失敗：${e.message}`);
+  } finally {
+    if (S.nav) S.nav.rerouting = false;
+  }
+}
+
+/** 前方事件清單（塞車、隧道、測速） */
+function renderAhead() {
+  const n = S.nav;
+  const r = S.active;
+  const items = [];
+  for (const z of r.zones || []) if (z.end > n.along) items.push({ d: z.start - n.along, html: `🚗 ${zoneLabel(z)}` });
+  for (const t of r.tunnels || []) if (t.end > n.along) items.push({ d: t.start - n.along, html: `🚇 ${esc(t.name)}` });
+  const cam = (r.cameras || []).find((c) => c.along > n.along);
+  if (cam) items.push({ d: cam.along - n.along, html: `📷 測速照相${cam.limit ? ' 速限 ' + cam.limit : ''}` });
+  items.sort((a, b) => a.d - b.d);
+  $('aheadList').innerHTML = items
+    .slice(0, 4)
+    .map((i) => `<div>${i.d > 0 ? fmtDist(i.d) : '目前'}　${i.html}</div>`)
+    .join('');
+}
+
+// ---------------------------------------------------------------- 啟動
+// 警告與隧道面板放在上方資訊列的正下方（資訊列高度會隨天氣文字變動）
+new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `${$('top').offsetHeight}px`)).observe($('top'));
+loadStatus();
+startGeolocation();
+updateButtons();
+window.__f14 = { S, map }; // 除錯用

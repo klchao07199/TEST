@@ -1,0 +1,153 @@
+// 路線規劃器：取得候選路線 → 剔除巷弄 → 套用即時路況 → 找出最快路線
+// 也負責「繞過壅塞」：在壅塞點兩側加中繼點，逼出不同路線。
+import { buildRouteIndex, setDurations, bearingAtAlong, pointAtAlong, offsetPoint, timeAtAlong } from '../core/geo.js';
+import { analyzeAlleys } from '../core/alley.js';
+import { matchVDsToRoute, congestionZones, markForming, matchIncidents, divergenceAlong, matchETagSegments } from '../core/traffic.js';
+import { predictedDurations, speedSlope } from '../core/predict.js';
+import { traceMatches } from '../core/trace.js';
+
+/** 把 OSRM route 包成含索引的物件 */
+export function wrapRoute(route) {
+  const coords = route.geometry.coordinates;
+  const segDur = (route.legs || []).flatMap((l) => l.annotation?.duration || []);
+  const index = buildRouteIndex(coords, segDur.length === coords.length - 1 ? segDur : null);
+  // annotation 加總與 route.duration 可能有微小差異，以 route.duration 為準等比例縮放
+  if (index.duration > 0 && route.duration > 0) {
+    const k = route.duration / index.duration;
+    setDurations(index, index.segDur.map((d) => d * k));
+  }
+  return { raw: route, index, baseSegDur: index.segDur.slice(), baseDuration: index.duration, alley: analyzeAlleys(route) };
+}
+
+/**
+ * 依路況評估路線（含預測）。
+ * ctx: { vds, etag, incidents, history, trace(Map), now(ms) }；currentAlong：目前在此路線上的位置
+ *   近段用即時車速、中段加趨勢、遠段混合歷史同時段車速；ETC 門架補足偵測器空白段。
+ */
+export function evaluate(r, ctx = {}, currentAlong = 0) {
+  const nowSec = (ctx.now ?? Date.now()) / 1000;
+  const matches = matchVDsToRoute(r.index, ctx.vds || []);
+  // 個人行車紀錄：只補在沒有即時偵測器的地方（附近 500 m 內有偵測器就不用）
+  for (const t of traceMatches(r.index, ctx.trace)) if (!matches.some((m) => Math.abs(m.along - t.along) < 500)) matches.push(t);
+  matches.sort((a, b) => a.along - b.along);
+  if (ctx.history) {
+    markForming(matches, ctx.history, {}, nowSec);
+    for (const m of matches) m.slope = speedSlope(ctx.history.samples(m.key), nowSec);
+  }
+  const incidents = matchIncidents(r.index, ctx.incidents || []);
+  const etag = matchETagSegments(r.index, ctx.etag || []);
+  // 每次都從引擎原始時間開始修正，路況改善時時間也會跟著恢復
+  const adjusted = predictedDurations(r.index, r.baseSegDur, matches, { currentAlong, etag });
+  setDurations(r.index, adjusted);
+  r.etag = etag;
+  // 事故路段額外加 5 分鐘懲罰（偵測器車速可能尚未反映）
+  const zones = congestionZones(matches, {}, incidents);
+  const penalty = zones.filter((z) => z.kind === 'incident').length * 300;
+  r.matches = matches;
+  r.zones = zones;
+  r.trafficDuration = r.index.duration + penalty;
+  return r;
+}
+
+const routeKey = (r) => `${Math.round(r.raw.distance / 50)}:${Math.round(r.raw.duration / 30)}`;
+
+/**
+ * 取得並排序候選路線。
+ * deps: { fetchRoutes(points, opt) }
+ * 回傳 { routes: [...含 valid / trafficDuration], best }
+ */
+export async function planRoutes(origin, dest, ctx, deps) {
+  const raw = await deps.fetchRoutes([origin, dest], { alternatives: 3 });
+  let routes = raw.map(wrapRoute);
+  routes.forEach((r) => evaluate(r, ctx));
+  // 最快的路線因為經過巷弄被排除（或全部都經過巷弄）→ 在巷弄周圍加中繼點，逼路線改走大路
+  const bestValid = routes.filter((r) => r.alley.valid).sort((a, b) => a.trafficDuration - b.trafficDuration)[0];
+  const fastestBad = routes.filter((r) => !r.alley.valid).sort((a, b) => a.trafficDuration - b.trafficDuration)[0];
+  if (fastestBad && (!bestValid || fastestBad.trafficDuration < bestValid.trafficDuration - 60)) {
+    routes.push(...(await alleyAvoidCandidates(fastestBad, origin, dest, ctx, deps)));
+  }
+  // 主要路線有壅塞時，嘗試繞過
+  const first = routes.find((r) => r.alley.valid) || routes[0];
+  if (first?.zones.length) {
+    const detours = await detourCandidates(first, origin, dest, ctx, deps);
+    routes.push(...detours);
+  }
+  const seen = new Set();
+  routes = routes.filter((r) => {
+    const k = routeKey(r);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  routes.sort((a, b) => Number(b.alley.valid) - Number(a.alley.valid) || a.trafficDuration - b.trafficDuration);
+  // 一律不走巷弄：找不到就回傳 null，不導航
+  return { routes, best: routes.find((r) => r.alley.valid) || null };
+}
+
+/**
+ * 繞開巷弄：在第一段違規巷弄周圍 8 個方向放中繼點（先試 0.4 / 1 km，都不行再試 2 km），
+ * 回傳所有候選（是否仍經過巷弄由 alley.valid 判斷）。
+ */
+export async function alleyAvoidCandidates(route, origin, dest, ctx, deps) {
+  if (!route) return [];
+  const steps = (route.raw.legs || []).flatMap((l) => l.steps || []);
+  const bad = steps.find((s) => route.alley.violations.includes(s.name));
+  if (!bad) return [];
+  const p = bad.maneuver.location;
+  const brg = bad.maneuver.bearing_before ?? 0;
+  const out = [];
+  for (const dists of [[400, 1000], [2000]]) {
+    const vias = [];
+    for (const d of dists) for (let a = 0; a < 360; a += 45) vias.push(offsetPoint(p, brg + a, d));
+    const results = await Promise.allSettled(vias.map((v) => deps.fetchRoutes([origin, v, dest], { alternatives: 0 })));
+    for (const res of results) {
+      if (res.status !== 'fulfilled' || !res.value?.[0]) continue;
+      const r = evaluate(wrapRoute(res.value[0]), ctx);
+      r.detour = true;
+      out.push(r);
+    }
+    if (out.some((r) => r.alley.valid)) break;
+  }
+  return out;
+}
+
+/** 在每個壅塞路段兩側 1.5 / 3 km 處加中繼點，取得繞道路線 */
+export async function detourCandidates(route, origin, dest, ctx, deps, fromAlong = 0) {
+  const zones = (route.zones || []).filter((z) => z.end > fromAlong).slice(0, 2);
+  const out = [];
+  for (const z of zones) {
+    const mid = (z.start + z.end) / 2;
+    const p = pointAtAlong(route.index, mid);
+    const brg = bearingAtAlong(route.index, mid);
+    const vias = [];
+    for (const d of [1500, 3000]) for (const side of [90, -90]) vias.push(offsetPoint(p, brg + side, d));
+    const results = await Promise.allSettled(vias.map((v) => deps.fetchRoutes([origin, v, dest], { alternatives: 0 })));
+    for (const res of results) {
+      if (res.status !== 'fulfilled' || !res.value?.[0]) continue;
+      const r = evaluate(wrapRoute(res.value[0]), ctx);
+      r.detour = true;
+      out.push(r);
+    }
+  }
+  return out;
+}
+
+/**
+ * 導航中改道：從目前位置重新規劃，與「目前路線剩餘時間」比較。
+ * 回傳 { alt, saving, decisionAlong } 或 null
+ */
+export async function findDiversion(current, position, currentAlong, dest, ctx, deps, minSaving = 120) {
+  const { routes } = await planRoutes(position, dest, ctx, deps);
+  const remaining = current.index.duration - timeAtAlong(current.index, currentAlong);
+  let best = null;
+  for (const r of routes) {
+    if (!r.alley.valid) continue;
+    const decision = divergenceAlong(current.index, r.index.coords, currentAlong);
+    // 與目前路線幾乎完全相同（分岔點在終點附近）→ 不是替代路線
+    if (current.index.length - decision < 300) continue;
+    const saving = remaining - r.trafficDuration;
+    if (saving >= minSaving && (!best || saving > best.saving)) best = { alt: r, saving, decisionAlong: decision };
+  }
+  return best;
+}
+

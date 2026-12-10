@@ -1,0 +1,12 @@
+{
+  "name": "f14-navigation",
+  "version": "1.0.0",
+  "description": "F14 交通疏通導航：國道突發塞車提前預警、避開巷弄、隧道車道車速、起訖點天氣",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  }
+}
