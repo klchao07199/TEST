@@ -238,13 +238,14 @@ function updateButtons() {
 function setLive(live, why = '') {
   S.live = live;
   const chip = $('srcChip');
-  chip.textContent = live ? `路況：${S.sourceName || '國道'}即時` : `路況：模擬資料${why ? `（${why}）` : ''}`;
+  chip.textContent = live ? `路況：${S.sourceName || '國道'}即時` : `路況：無即時資料${why ? `（${why}）` : ''}`;
   chip.className = `chip ${live ? 'live' : 'demo'}`;
 }
 
 async function loadStatus() {
   const st = await api.fetchStatus();
   S.sourceName = (st.source || '').replace(/（.*）/, '');
+  if (st.static) return setLive(false, '網頁版無即時路況');
   if (st.offline) return setLive(false, '未連上伺服器');
   // 伺服器剛啟動時可能尚未抓到資料，仍先嘗試即時資料
   setLive(st.live || !st.health?.vd, st.live ? '' : st.health?.vd?.error ? '國道資料取得失敗' : '');
@@ -271,7 +272,9 @@ async function refreshTraffic(bbox) {
       toast(`即時路況取得失敗，改用模擬：${e.message}`, 5000);
     }
   }
-  if (S.demoAnchor) S.ctx.vds = makeDemoVDs(S.demoAnchor.index, S.demoAnchor.tunnels || [], { now: S.ctx.now });
+  // 模擬路況只在「模擬行駛」時出現；實際開車沒有即時資料時不放假塞車
+  if (S.demoAnchor && S.nav?.sim) S.ctx.vds = makeDemoVDs(S.demoAnchor.index, S.demoAnchor.tunnels || [], { now: S.ctx.now });
+  else S.ctx.vds = [];
   S.ctx.etag = [];
   S.ctx.incidents = [];
   return false;

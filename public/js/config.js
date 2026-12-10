@@ -4,7 +4,7 @@ export const CONFIG = {
   nominatimUrl: 'https://nominatim.openstreetmap.org', // 地點搜尋
   overpassUrl: 'https://overpass-api.de/api/interpreter', // 隧道（OSM）
   weatherUrl: 'https://api.open-meteo.com/v1/forecast', // 天氣（免金鑰）
-  vdApi: '/api/vd', // 本專案 server.js 提供的 TDX 即時車流代理
+  vdApi: 'api/vd', // 本專案 server.js 提供的 TDX 即時車流代理
 
   warnLeadSeconds: 600, // 提早 10 分鐘預警塞車
   minSavingSeconds: 120, // 替代路線至少省 2 分鐘才建議改道

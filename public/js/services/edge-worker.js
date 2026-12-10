@@ -21,9 +21,12 @@ async function fetchText(url) {
   }
 }
 
+// 網站根目錄（相對於本檔位置 js/services/）
+const ROOT = new URL('../../', import.meta.url).href;
+
 const source = combinedSource([
-  motcXmlSource({ name: '高速公路局', cls: 'freeway', prefix: 'FW', files: freewayFiles('/raw/fw'), fetchText }),
-  motcXmlSource({ name: '公路局', cls: 'highway', prefix: 'THB', files: highwayFiles('/raw/thb', '/raw/thbcctv/opendataCCTVs.xml'), fetchText }),
+  motcXmlSource({ name: '高速公路局', cls: 'freeway', prefix: 'FW', files: freewayFiles(`${ROOT}raw/fw`), fetchText }),
+  motcXmlSource({ name: '公路局', cls: 'highway', prefix: 'THB', files: highwayFiles(`${ROOT}raw/thb`, `${ROOT}raw/thbcctv/opendataCCTVs.xml`), fetchText }),
 ]);
 
 const ops = {

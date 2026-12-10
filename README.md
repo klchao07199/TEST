@@ -117,6 +117,17 @@ tailscale serve --bg 8080
 
 設定檔：`wrangler.toml`；後端程式：`public/_worker.js`（Workers 與 Pages 共用）。
 
+## GitHub Pages 網頁版（免費，但沒有即時路況）
+
+交通部資料不開放給其他網站的網頁直接讀取，GitHub Pages 又沒有後端，所以這一版：
+
+- 有：地圖、導航、語音、不走巷弄、天氣、測速（OpenStreetMap）、隧道位置、個人行車紀錄（存手機）、模擬行駛
+- 沒有：國道／省道即時車速、塞車預警與改道、隧道左右車道車速
+- 實際開車時不會顯示模擬塞車；只有按「模擬」才會出現
+
+啟用方式（只做一次）：GitHub 儲存庫 → Settings → Pages → Source 選「GitHub Actions」，
+之後每次更新都會自動發布到 `https://帳號.github.io/儲存庫名稱/`。
+
 ## 調整數字
 
 設定都在 `public/js/config.js`：

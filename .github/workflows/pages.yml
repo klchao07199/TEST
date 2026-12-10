@@ -1,0 +1,34 @@
+# 把 public/ 發布到 GitHub Pages（純網頁版：沒有即時路況）
+# 第一次使用：儲存庫 Settings → Pages → Source 選「GitHub Actions」
+name: GitHub Pages
+
+on:
+  push:
+    branches: [claude/clever-noether-v7jo00]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 移除 Cloudflare 專用後端檔
+        run: rm -f public/_worker.js public/.assetsignore
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deployment
+        uses: actions/deploy-pages@v4
