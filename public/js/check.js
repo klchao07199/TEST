@@ -134,5 +134,29 @@ function laneTable(vds, title) {
   } catch (e) {
     add(`<div class="bad">❌ ${esc(e.message)}</div>`);
   }
+  // ---------------- 其他監控參數：國道是否也有
+  add('<h2>⑦ 國道其他監控參數（是否存在）</h2>');
+  const probes = [
+    ['LiveTraffic.xml', '路段即時路況（車速、壅塞等級、GPS 資料來源）'],
+    ['Section.xml', '路段基本資料'],
+    ['SectionLink.xml', '路段對應'],
+    ['CongestionLevel.xml', '壅塞等級定義'],
+    ['CMSLive.xml', '資訊可變標誌即時內容'],
+    ['CMS.xml', '資訊可變標誌位置'],
+    ['News.xml', '最新消息'],
+  ];
+  for (const [f, label] of probes) {
+    try {
+      const r = await fetch(`raw/fw/${f}`, { cache: 'no-store' });
+      const text = r.ok ? await r.text() : '';
+      add(
+        r.ok
+          ? `<div><span class="ok">✅ ${esc(f)}</span>（${esc(label)}，${Math.round(text.length / 1024)} KB）<br><code>${esc(text.replace(/\s+/g, ' ').slice(0, 500))}</code></div>`
+          : `<div><span class="bad">❌ ${esc(f)}</span>（${esc(label)}）HTTP ${r.status}</div>`,
+      );
+    } catch (e) {
+      add(`<div><span class="bad">❌ ${esc(f)}</span> ${esc(e.message)}</div>`);
+    }
+  }
   add('<h2>完成</h2><div class="muted">請截圖給 F14。</div>');
 })();

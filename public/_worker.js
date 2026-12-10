@@ -14,10 +14,19 @@ function overpassQuery([w, s, e, n]) {
 }
 
 const RAW = {
-  fw: { base: 'https://tisvcloud.freeway.gov.tw/history/motc20/', files: ['VD.xml', 'VDLive.xml', 'ETag.xml', 'ETagPair.xml', 'ETagPairLive.xml', 'CCTV.xml'] },
+  fw: { base: 'https://tisvcloud.freeway.gov.tw/history/motc20/', files: [
+      'VD.xml', 'VDLive.xml', 'ETag.xml', 'ETagPair.xml', 'ETagPairLive.xml', 'CCTV.xml',
+      // 其他監控參數（檢查頁確認是否存在）
+      'CMS.xml', 'CMSLive.xml', 'Section.xml', 'SectionLink.xml', 'LiveTraffic.xml', 'CongestionLevel.xml', 'News.xml',
+    ],
+  },
   thb: {
     base: 'https://thbapp.thb.gov.tw/opendata/',
-    files: ['vd/info/VDList.xml', 'vd/one/VDLiveList.xml', 'etag/info/ETagList.xml', 'etag/info/ETagPairList.xml', 'etagpair/five/ETagPairLive.xml'],
+    files: [
+      'vd/info/VDList.xml', 'vd/one/VDLiveList.xml', 'etag/info/ETagList.xml', 'etag/info/ETagPairList.xml', 'etagpair/five/ETagPairLive.xml',
+      'cms/info/CMSList.xml', 'cms/two/CMSLiveList.xml', 'section/sectioninfo/SectionList.xml', 'section/sectionlinkinfo/SectionLinkList.xml',
+      'section/livetrafficdata/LiveTrafficList.xml', 'section/congetioninfo/CongestionLevelList.xml', 'new/info/VCMSList.xml', 'new/info/NewsList.xml',
+    ],
   },
   thbcctv: { base: 'https://cctv-maintain.thb.gov.tw/', files: ['opendataCCTVs.xml'] },
 };
@@ -30,7 +39,7 @@ const json = (obj, status = 200) =>
 async function raw(src, path) {
   const s = RAW[src];
   if (!s || !s.files.includes(path)) return json({ error: 'not found' }, 404);
-  const ttl = path.includes('Live') ? 60 : 3600;
+  const ttl = /Live|VCMS|News/.test(path) ? 60 : 3600;
   const r = await fetch(s.base + path, { headers: { 'user-agent': 'f14-navigation' }, cf: { cacheTtl: ttl, cacheEverything: true } });
   if (!r.ok) return json({ error: `上游回應 ${r.status}` }, 502);
   return new Response(r.body, { headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': `public, max-age=${Math.min(ttl, 60)}` } });
