@@ -1,6 +1,6 @@
 # Cloudflare Workers 設定（免費方案）
 name = "f14"
-main = "cloudflare/worker.js"
+main = "public/_worker.js"
 compatibility_date = "2026-11-01"
 
 [assets]

@@ -88,7 +88,14 @@ tailscale serve --bg 8080
 | 個人行車紀錄學習 | 存在伺服器 | 存在手機上 |
 | 政府測速 CSV | 可放 data/ | 只用 OpenStreetMap 測速資料 |
 
-自己部署（用電腦，只做一次；不需要 API 金鑰）：
+用 iPhone 部署（Cloudflare Pages 連 GitHub，不需要電腦）：
+
+1. dash.cloudflare.com → Workers 和 Pages → 建立 → Pages →「連線到 Git」→ 選這個 GitHub 儲存庫。
+2. 生產分支：選放 F14 程式的分支。
+3. 架構預設：無；建置命令：留空；建置輸出目錄：`public`。
+4. 儲存並部署，完成後得到 `https://專案名稱.pages.dev`。之後 GitHub 有更新會自動重新部署。
+
+或用電腦部署到 Workers（只做一次；不需要 API 金鑰）：
 
 1. 電腦安裝 Node.js（https://nodejs.org 下載 LTS 版，一直按下一步）。
 2. 解壓縮 F14.zip，在 F14 資料夾開啟終端機（Windows：資料夾網址列輸入 `cmd` 按 Enter；Mac：在資料夾上按右鍵 →「服務」→「新增位於資料夾位置的終端機視窗」）。
@@ -108,7 +115,7 @@ tailscale serve --bg 8080
 
 之後要更新，只要重做第 4 步。
 
-設定檔：`wrangler.toml`；後端程式：`cloudflare/worker.js`。
+設定檔：`wrangler.toml`；後端程式：`public/_worker.js`（Workers 與 Pages 共用）。
 
 ## 調整數字
 

@@ -242,3 +242,11 @@ test('手機端行車紀錄（Cloudflare 版）：記錄、範圍查詢、存回
   assert.equal(s.query([121, 24, 122, 25], t).size, 0);
   assert.equal(new LocalTraceStore(storage).size, 1); // 重開 App 仍在
 });
+
+test('Cloudflare 後端的 Overpass 查詢與前端一致', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { overpassQuery } = await import('../public/js/core/osm.js');
+  const src = await readFile(new URL('../public/_worker.js', import.meta.url), 'utf8');
+  const fn = new Function(`${src.match(/function overpassQuery[\s\S]*?\n}\n/)[0]}; return overpassQuery;`)();
+  assert.equal(fn([120, 23, 121, 24]), overpassQuery([120, 23, 121, 24]));
+});

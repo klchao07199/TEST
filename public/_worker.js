@@ -1,10 +1,17 @@
-// F14 導航：Cloudflare Workers 版後端（免費方案）
+// F14 導航：Cloudflare 版後端（免費方案；Workers 與 Pages 共用）
 //   - 靜態網頁由 Cloudflare 直接提供（public/）
 //   - /raw/...：轉送交通部公開 XML 原檔（不解析，手機自己解析；免費方案 CPU 時間很短）
 //   - /api/osm：轉送 OpenStreetMap 隧道與測速查詢，存 7 天（有設定 KV 時）
 //   - /api/status：告訴手機目前是 Cloudflare 版
 
-import { overpassQuery } from '../public/js/core/osm.js';
+// 與 public/js/core/osm.js 的 overpassQuery 相同（本檔不能 import，Cloudflare Pages 直接執行；測試會比對兩者一致）
+function overpassQuery([w, s, e, n]) {
+  const b = `${s},${w},${n},${e}`;
+  return `[out:json][timeout:60];(
+    way["tunnel"="yes"]["highway"~"^(motorway|trunk|primary|secondary|motorway_link|trunk_link)$"](${b});
+    node["highway"="speed_camera"](${b});
+  );out geom tags;`;
+}
 
 const RAW = {
   fw: { base: 'https://tisvcloud.freeway.gov.tw/history/motc20/', files: ['VD.xml', 'VDLive.xml', 'ETag.xml', 'ETagPair.xml', 'ETagPairLive.xml', 'CCTV.xml'] },
