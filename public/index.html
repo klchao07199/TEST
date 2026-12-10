@@ -24,8 +24,9 @@
       <input id="origin" placeholder="起點（留空 = 目前位置，輸入後按 Enter）" autocomplete="off" />
     </div>
     <div class="row">
-      <input id="dest" placeholder="目的地：地址、地標或「緯度,經度」，也可點地圖" autocomplete="off" />
+      <input id="dest" placeholder="目的地（地址或地標）" autocomplete="off" />
       <button id="searchBtn" class="btn primary">搜尋</button>
+      <button id="pickBtn" class="btn" title="用手指在地圖上選目的地">📍 選點</button>
     </div>
     <ul id="results" hidden></ul>
     <div id="weather">
@@ -37,6 +38,17 @@
       <span class="chip" id="camChip">測速：—</span>
     </div>
   </header>
+
+  <!-- 地圖選點：拖動地圖，把中央圖釘對準目的地 -->
+  <div id="pickPin" hidden>📍</div>
+  <div id="pickBar" hidden>
+    <div id="pickHint">用手指拖動地圖，把紅色圖釘對準目的地（可用兩指放大）</div>
+    <div id="pickAddr" class="muted"></div>
+    <div class="pick-actions">
+      <button id="pickCancel" class="btn">取消</button>
+      <button id="pickOk" class="btn primary">設為目的地</button>
+    </div>
+  </div>
 
   <section id="alert" hidden>
     <div class="alert-title" id="alertTitle"></div>

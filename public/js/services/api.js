@@ -83,6 +83,19 @@ export async function geocode(q, near) {
   return j.map((r) => ({ name: r.display_name, lon: Number(r.lon), lat: Number(r.lat) }));
 }
 
+/** 座標 → 地址或地名（地圖選點後顯示用；查不到回傳 null） */
+export async function reverseGeocode([lon, lat]) {
+  try {
+    const j = await getJSON(`${CONFIG.nominatimUrl}/reverse?format=jsonv2&zoom=18&accept-language=zh-TW&lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}`, { timeout: 8000 });
+    const a = j.address || {};
+    // 台灣地址：縣市 + 區 + 路 + 號，或地標名稱
+    const road = [a.city || a.county, a.suburb || a.town || a.district, a.road, a.house_number ? `${a.house_number}號` : ''].filter(Boolean).join('');
+    return j.name || road || j.display_name || null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------- 天氣（Open-Meteo） ----------
 /** 取得某點目前天氣，以及 atTime（Date）那個小時的預報 */
 export async function fetchWeather([lon, lat], atTime) {

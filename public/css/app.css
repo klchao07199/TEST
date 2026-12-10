@@ -119,3 +119,15 @@ input { -webkit-user-select: text; user-select: text; }
 .wxi { display: inline-block; margin-right: 10px; white-space: nowrap; }
 .wxi.warn { color: var(--yellow); font-weight: 700; }
 .wx .val br + .wxi:last-child { white-space: normal; }
+
+/* 地圖選點 */
+#pickPin { position: fixed; z-index: 1200; left: 50%; top: 50%; transform: translate(-50%, -100%); font-size: 44px; line-height: 1;
+  pointer-events: none; filter: drop-shadow(0 3px 3px rgba(0,0,0,.6)); }
+#pickBar { position: fixed; z-index: 1200; left: 10px; right: 10px; bottom: calc(14px + env(safe-area-inset-bottom)); padding: 12px 14px;
+  border-radius: 14px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+#pickHint { font-weight: 700; }
+#pickAddr { min-height: 1.4em; margin-top: 4px; font-size: 13px; }
+.pick-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.pick-actions .btn { flex: 1; padding: 12px; font-size: 16px; }
+body.picking #sheet, body.picking #weather, body.picking #chips, body.picking #results { display: none !important; }
+#pickBtn { white-space: nowrap; }

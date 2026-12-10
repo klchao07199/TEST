@@ -185,7 +185,7 @@ async function search(inputId, onPick) {
   try {
     const res = await api.geocode(q, S.pos);
     ul.innerHTML = '';
-    if (!res.length) ul.innerHTML = '<li>找不到地點</li>';
+    if (!res.length) ul.innerHTML = '<li class="muted">找不到這個地點</li>';
     for (const r of res) {
       const li = document.createElement('li');
       li.textContent = r.name;
@@ -196,9 +196,66 @@ async function search(inputId, onPick) {
       ul.appendChild(li);
     }
   } catch (e) {
-    ul.innerHTML = `<li>搜尋失敗：${e.message}</li>`;
+    ul.innerHTML = `<li class="muted">搜尋失敗：${esc(e.message)}</li>`;
+  }
+  // 找不到或不是想要的：一律提供地圖選點
+  if (inputId === 'dest') {
+    const li = document.createElement('li');
+    li.innerHTML = '<b>📍 找不到？改用地圖選點</b>';
+    li.onclick = () => {
+      ul.hidden = true;
+      startPick();
+    };
+    ul.appendChild(li);
   }
 }
+
+// ---------------------------------------------------------------- 地圖選點（手指拖動地圖，中央圖釘對準目的地）
+let pickTimer = null;
+function startPick() {
+  if (S.nav) return;
+  document.body.classList.add('picking');
+  $('pickPin').hidden = false;
+  $('pickBar').hidden = false;
+  $('results').hidden = true;
+  const c = S.dest || here();
+  if (c) map.setView(ll(c), Math.max(map.getZoom(), 16));
+  updatePickAddr();
+  map.on('moveend', updatePickAddr);
+}
+function endPick() {
+  document.body.classList.remove('picking');
+  $('pickPin').hidden = true;
+  $('pickBar').hidden = true;
+  map.off('moveend', updatePickAddr);
+}
+/** 圖釘尖端的座標（圖釘畫在畫面正中央的上方，尖端在正中央） */
+function pickPoint() {
+  const c = map.getCenter();
+  return [c.lng, c.lat];
+}
+function updatePickAddr() {
+  const p = pickPoint();
+  $('pickAddr').textContent = `${p[1].toFixed(5)}, ${p[0].toFixed(5)}　查詢地址中…`;
+  clearTimeout(pickTimer);
+  // 停下來 0.8 秒才查地址（地址服務每秒限 1 次）
+  pickTimer = setTimeout(async () => {
+    const name = await api.reverseGeocode(p);
+    const q = pickPoint();
+    if (q[0] !== p[0] || q[1] !== p[1]) return; // 已經又移動了
+    $('pickAddr').textContent = name || `${p[1].toFixed(5)}, ${p[0].toFixed(5)}（查不到地址，仍可使用）`;
+    $('pickAddr').dataset.name = name || '';
+  }, 800);
+}
+$('pickBtn').onclick = startPick;
+$('pickCancel').onclick = endPick;
+$('pickOk').onclick = () => {
+  const p = pickPoint();
+  const name = $('pickAddr').dataset.name || `地圖選點 ${p[1].toFixed(5)},${p[0].toFixed(5)}`;
+  endPick();
+  setDest(p, name);
+  toast('已設定目的地，按「規劃路線」開始', 3000);
+};
 
 function setDest(p, name) {
   S.dest = p;
@@ -231,7 +288,7 @@ $('origin').addEventListener('input', () => {
   }
 });
 map.on('click', (e) => {
-  if (S.nav) return;
+  if (S.nav || document.body.classList.contains('picking')) return;
   const p = [e.latlng.lng, e.latlng.lat];
   const name = `地圖選點 ${e.latlng.lat.toFixed(5)},${e.latlng.lng.toFixed(5)}`;
   if (!S.dest) return setDest(p, name);
