@@ -41,11 +41,26 @@ function camGrid(cams) {
           const img = document.getElementById(id);
           const st = document.getElementById(`${id}s`);
           if (!img) return;
-          img.onload = () => (st.innerHTML = `<span class="ok">✅ 影像載入成功 ${img.naturalWidth}×${img.naturalHeight}</span>`);
-          img.onerror = () => (st.innerHTML = '<span class="bad">❌ 影像載入失敗</span>');
+          // 串流（MJPEG）不會觸發「載入完成」：改成檢查是否已有畫面（naturalWidth > 0）
+          let done = false;
+          const ok = (how) => {
+            if (done) return;
+            done = true;
+            st.innerHTML = `<span class="ok">✅ 有畫面${how} ${img.naturalWidth}×${img.naturalHeight}</span>`;
+          };
+          img.onload = () => ok('');
+          img.onerror = () => {
+            done = true;
+            st.innerHTML = '<span class="bad">❌ 影像載入失敗</span>';
+          };
           img.src = src;
+          const poll = setInterval(() => {
+            if (done) return clearInterval(poll);
+            if (img.naturalWidth > 0) ok('（串流）');
+          }, 500);
           setTimeout(() => {
-            if (st.textContent === '載入中…') st.innerHTML = '<span class="bad">⏳ 15 秒仍未載入</span>';
+            clearInterval(poll);
+            if (!done) st.innerHTML = '<span class="bad">⏳ 15 秒仍沒有畫面</span>';
           }, 15000);
         }, i * 300);
         return `<div class="cam"><img id="${id}" alt=""><div id="${id}s">載入中…</div><b>${esc(c.road)} ${esc(c.mile)}</b><br>${esc(c.id)}<br><span class="muted">圖：</span><code>${esc(c.image || '（無）')}</code><br><span class="muted">串流：</span><code>${esc(c.stream || '（無）')}</code></div>`;
@@ -101,6 +116,15 @@ function laneTable(vds, title) {
   if (fwCams.length) {
     add('<h2>② 國道 5 號影像（含雪山隧道）</h2>');
     add(camGrid(spread(fwCams.filter((c) => /5/.test(c.road)), 6)));
+    add('<h2>②-b 國道 5 號：試試看單張截圖網址（猜測格式）</h2>');
+    add(
+      camGrid(
+        spread(fwCams.filter((c) => /5/.test(c.road) && c.stream), 2).map((c) => ({
+          ...c,
+          image: c.stream.replace('abs2mjpg/bmjpg', 'abs2jpg/bmjpg'),
+        })),
+      ),
+    );
     add('<h2>③ 國道 4 號影像</h2>');
     add(camGrid(spread(fwCams.filter((c) => /國道4號|國4|^4/.test(c.road) || c.road.includes('4號')), 4)));
     add('<h2>④ 國道 1 號影像（對照）</h2>');
