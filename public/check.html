@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>F14 資料檢查</title>
+  <style>
+    body { font: 15px/1.5 -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 12px; }
+    h1 { font-size: 20px; margin: 4px 0 8px; }
+    h2 { font-size: 16px; margin: 18px 0 6px; color: #93c5fd; }
+    .ok { color: #4ade80; } .bad { color: #f87171; } .muted { color: #94a3b8; font-size: 13px; }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; }
+    td, th { border-bottom: 1px solid #334155; padding: 3px 4px; text-align: left; vertical-align: top; }
+    .cams { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .cam { background: #1e293b; border-radius: 8px; padding: 6px; font-size: 12px; word-break: break-all; }
+    .cam img { width: 100%; min-height: 60px; background: #334155; display: block; border-radius: 4px; }
+    code { font-size: 12px; color: #fcd34d; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <h1>F14 資料檢查</h1>
+  <div class="muted">在台灣用手機打開，等全部跑完後截圖（可能需要往下捲、分幾張）。</div>
+  <div id="out">檢查中…</div>
+  <script type="module" src="js/check.js"></script>
+</body>
+</html>
