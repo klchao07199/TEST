@@ -34,6 +34,7 @@ const ops = {
   etag: async (bbox) =>
     (await source.etag()).filter((s) => inBBox({ lon: s.from[0], lat: s.from[1] }, bbox) || inBBox({ lon: s.to[0], lat: s.to[1] }, bbox)),
   cctv: async (bbox) => (await source.cctv()).filter((c) => inBBox(c, bbox)),
+  notices: async (bbox) => (await source.notices()).filter((v) => inBBox(v, bbox)),
   status: async () => source.status,
 };
 

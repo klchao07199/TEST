@@ -28,7 +28,7 @@ const S = {
   routes: [],
   active: null,
   live: false, // 是否取得國道即時資料（否則使用模擬路況）
-  ctx: { vds: [], etag: [], incidents: [], history: new SpeedHistory(), trace: new Map(), now: Date.now() },
+  ctx: { vds: [], etag: [], incidents: [], notices: [], history: new SpeedHistory(), trace: new Map(), now: Date.now() },
   recorder: new TraceRecorder(), // 個人行車紀錄
   cctv: [],
   osm: { tunnels: [], cameras: [] },
@@ -367,10 +367,16 @@ async function refreshTraffic(bbox) {
   }
   if (S.live) {
     try {
-      const [vds, etag, incidents] = await Promise.all([api.fetchVDs(bbox), api.fetchETag(bbox), api.fetchIncidents(bbox)]);
+      const [vds, etag, incidents, notices] = await Promise.all([
+        api.fetchVDs(bbox),
+        api.fetchETag(bbox),
+        api.fetchIncidents(bbox),
+        api.fetchNotices(bbox),
+      ]);
       S.ctx.vds = vds;
       S.ctx.etag = etag;
       S.ctx.incidents = incidents;
+      S.ctx.notices = notices;
       return true;
     } catch (e) {
       setLive(false, '國道資料取得失敗');
@@ -382,6 +388,7 @@ async function refreshTraffic(bbox) {
   else S.ctx.vds = [];
   S.ctx.etag = [];
   S.ctx.incidents = [];
+  S.ctx.notices = [];
   return false;
 }
 
@@ -452,7 +459,7 @@ $('planBtn').onclick = plan;
 
 function zoneLabel(z) {
   if (z.kind === 'incident') return `事故/施工${z.texts[0] ? '：' + esc(z.texts[0]) : ''}`;
-  if (z.kind === 'forming') return `突發壅塞形成中（${z.avgSpeed} km/h 且急降）`;
+  if (z.kind === 'forming') return z.dense ? `車流密集，快塞了（${z.avgSpeed} km/h）` : `突發壅塞形成中（${z.avgSpeed} km/h 且急降）`;
   return `壅塞 ${z.avgSpeed} km/h`;
 }
 
@@ -463,6 +470,7 @@ function renderRoutes() {
     list.textContent = '沒有可用路線';
     return;
   }
+  const minT = Math.min(...S.routes.filter((x) => x.alley.valid).map((x) => x.trafficDuration));
   S.routes.forEach((r, i) => {
     const div = document.createElement('div');
     div.className = `route${r === S.active ? ' sel' : ''}${r.alley.valid ? '' : ' bad'}`;
@@ -477,10 +485,12 @@ function renderRoutes() {
     if (tcams) tags.push(`<span class="tag">隧道 CCTV ${tcams} 支</span>`);
     if (r.tunnels.length) tags.push(`<span class="tag">隧道 ${r.tunnels.length}：${esc(r.tunnels.map((t) => t.name).slice(0, 3).join('、'))}</span>`);
     tags.push(`<span class="tag">測速 ${r.cameras.length}</span>`);
+    const nts = r.notices || [];
+    if (nts.length) tags.push(`<span class="tag purple" title="${esc(nts.map((x) => x.text).join('\n'))}">⚠ 施工/管制/看板 ${nts.length}：${esc(nts[0].text.slice(0, 18))}${nts.length > 1 ? '…' : ''}</span>`);
     if (r.detour) tags.push('<span class="tag">繞道路線</span>');
     if (r.via) tags.push('<span class="tag orange">經過你指定的點</span>');
     const roads = routeSummary(r.raw);
-    div.innerHTML = `<span class="t">${fmtDur(r.trafficDuration)}</span>　${fmtDist(r.raw.distance)}${i === 0 && r.alley.valid ? '　★最快' : ''}${r === S.active ? '　✔ 已選' : ''}${roads ? `<div class="roads">${esc(roads)}</div>` : ''}<div class="tags">${tags.join('')}</div>`;
+    div.innerHTML = `<span class="t">${fmtDur(r.trafficDuration)}</span>　${fmtDist(r.raw.distance)}${i === 0 && r.alley.valid ? (r.trafficDuration <= minT + 1 ? '　★最快' : '　★推薦（避開塞車）') : ''}${r === S.active ? '　✔ 已選' : ''}${roads ? `<div class="roads">${esc(roads)}</div>` : ''}<div class="tags">${tags.join('')}</div>`;
     div.onclick = () => {
       if (!r.alley.valid) return toast('此路線經過巷弄，依設定不採用');
       S.active = r;
@@ -788,10 +798,29 @@ function renderTunnelCams(t, along) {
 }
 
 // ---------------------------------------------------------------- 塞車預警與改道
+/** 前方 2 公里內的施工／管制公告、路邊看板內容：每則只說一次 */
+function checkNotices() {
+  const n = S.nav;
+  const r = S.active;
+  if (!n || !r) return;
+  n.noticed ||= new Set();
+  for (const x of r.notices || []) {
+    const ahead = x.along - n.along;
+    if (ahead < 0 || ahead > 2000) continue;
+    const key = x.text.replace(/\s+/g, '');
+    if (n.noticed.has(key)) continue;
+    n.noticed.add(key);
+    const what = x.src === 'sign' ? '前方看板' : x.type === 'closure' ? '前方封閉/管制公告' : '前方施工公告';
+    toast(`⚠ ${what}（${fmtDist(ahead)}）：${x.text}`, 9000);
+    speak(`${what}：${x.text.replace(/[A-Za-z0-9+.~\-]+K/g, '')}`, { key: 'notice', minGapMs: 15000 });
+  }
+}
+
 function checkJams() {
   const n = S.nav;
   const r = S.active;
   if (!n || !r) return;
+  checkNotices();
   for (const z0 of r.zones || []) {
     if (z0.end <= n.along) continue;
     // 車陣尾巴往後延伸時，以「你會碰到車尾的位置」為準

@@ -2,7 +2,7 @@
 // 伺服器版（Node）與 Cloudflare 版（在手機上解析）共用這份程式，
 // 只差在「怎麼把檔案抓下來」（fetchText）。
 import { parseXML, rootContent } from './xml.js';
-import { normalizeVDs, normalizeETag, normalizeCCTV } from './normalize.js';
+import { normalizeVDs, normalizeETag, normalizeCCTV, normalizeVCMS, normalizeCMS } from './normalize.js';
 
 /** 簡單快取：同一檔案同時只抓一次；失敗時沿用舊資料 */
 export class Cache {
@@ -40,6 +40,9 @@ export function freewayFiles(base) {
     etagPair: `${base}/ETagPair.xml`,
     etagLive: `${base}/ETagPairLive.xml`,
     cctv: `${base}/CCTV.xml`,
+    // 電子看板：高公局若沒有這兩個檔案，會自動略過
+    cms: `${base}/CMS.xml`,
+    cmsLive: `${base}/CMSLive.xml`,
   };
 }
 export function highwayFiles(base, cctvUrl) {
@@ -50,6 +53,9 @@ export function highwayFiles(base, cctvUrl) {
     etagPair: `${base}/etag/info/ETagPairList.xml`,
     etagLive: `${base}/etagpair/five/ETagPairLive.xml`,
     cctv: cctvUrl,
+    vcms: `${base}/new/info/VCMSList.xml`,
+    cms: `${base}/cms/info/CMSList.xml`,
+    cmsLive: `${base}/cms/two/CMSLiveList.xml`,
   };
 }
 
@@ -100,13 +106,25 @@ export function motcXmlSource({ name, cls, prefix, files, fetchText }) {
     async incidents() {
       return [];
     },
+    /** 施工／管制公告與電子看板內容；任何一個檔案拿不到就略過 */
+    async notices() {
+      const [ev, signs] = await Promise.all([
+        files.vcms ? file('vcms', 120_000).then(normalizeVCMS).catch(() => []) : [],
+        files.cms && files.cmsLive
+          ? Promise.all([file('cms', 12 * 3600_000), file('cmsLive', 120_000)])
+              .then(([i, l]) => normalizeCMS(i, l))
+              .catch(() => [])
+          : [],
+      ]);
+      return [...ev, ...signs].map((x) => ({ ...x, id: `${prefix}:${x.id}` }));
+    },
   };
 }
 
 /** 合併多個來源：任一來源失敗不影響其他來源 */
 export function combinedSource(sources) {
   const merge = (fn) => async () => {
-    const res = await Promise.allSettled(sources.map((s) => s[fn]()));
+    const res = await Promise.allSettled(sources.map((s) => (s[fn] ? s[fn]() : Promise.resolve([]))));
     const ok = res.filter((r) => r.status === 'fulfilled');
     if (!ok.length) throw res[0].reason;
     return ok.flatMap((r) => r.value);
@@ -120,5 +138,6 @@ export function combinedSource(sources) {
     etag: merge('etag'),
     cctv: merge('cctv'),
     incidents: merge('incidents'),
+    notices: merge('notices'),
   };
 }

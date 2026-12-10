@@ -280,3 +280,87 @@ test('天氣第四項：依情況挑最該注意的事', async () => {
   assert.equal(weatherExtra(base).text, '能見度 10+ km');
   assert.equal(weatherExtra(base).warn, false);
 });
+
+test('路線排序：只看抵達時間（距離不考慮），時間差不多時避開塞車', async () => {
+  const { planRoutes, routeScore } = await import('../public/js/services/planner.js');
+  const line = (pts, n = 50) => {
+    const out = [];
+    for (let k = 0; k < pts.length - 1; k++)
+      for (let i = 0; i < n; i++) {
+        const t = i / n;
+        out.push([pts[k][0] + (pts[k + 1][0] - pts[k][0]) * t, pts[k][1] + (pts[k + 1][1] - pts[k][1]) * t]);
+      }
+    out.push(pts[pts.length - 1]);
+    return out;
+  };
+  const mk = (pts, ref, duration) => {
+    const c = line(pts);
+    const idx = buildRouteIndex(c, null);
+    return { distance: idx.length, duration, geometry: { coordinates: c }, legs: [{ steps: [{ name: ref, ref, distance: idx.length, maneuver: { type: 'depart' } }] }] };
+  };
+  const o = [121.0, 24.5];
+  const d = [121.0, 24.8]; // 約 33 km
+  const deps = {
+    async fetchRoutes(points) {
+      // 直線（較短）但慢；繞走另一條國道（較長）但快
+      if (points.length === 2) return [mk([o, d], '國道1號', 2400)];
+      return [mk([o, [121.15, 24.65], d], '國道3號', 1800)];
+    },
+  };
+  const { routes, best } = await planRoutes(o, d, { now: Date.now() }, deps);
+  assert.ok(routes.length >= 2);
+  assert.ok(best.raw.distance > routes.find((r) => r !== best).raw.distance, '較長但較快的路線勝出');
+  assert.equal(best.raw.duration, 1800);
+  // 塞車風險：快 1 分鐘但前方塞車 → 改推薦沒塞車那條；快 5 分鐘以上則仍選快的
+  const clean = { trafficDuration: 1860, zones: [] };
+  const jam1 = { trafficDuration: 1800, zones: [{ kind: 'jam' }] };
+  const jam5 = { trafficDuration: 1500, zones: [{ kind: 'jam' }] };
+  assert.ok(routeScore(clean) < routeScore(jam1));
+  assert.ok(routeScore(jam5) < routeScore(clean));
+});
+
+test('占有率高且車速開始下降 → 車流密集、快塞了', () => {
+  const idx = route();
+  const p = pointAtAlong(idx, 8000);
+  const v = { id: 'D', lon: p[0], lat: p[1], cls: 'freeway', road: '國道1號', links: [{ bearing: 0, tol: 50, lanes: [{ lane: 0, speed: 70, occ: 32 }, { lane: 1, speed: 66, occ: 30 }] }] };
+  const m = matchVDsToRoute(idx, [v]);
+  markForming(m, new SpeedHistory(), {}, 1000);
+  assert.equal(m[0].forming, true);
+  assert.equal(m[0].dense, true);
+  const z = congestionZones(m);
+  assert.equal(z[0].kind, 'forming');
+  assert.equal(z[0].dense, true);
+  // 占有率低、車速正常 → 不算
+  v.links[0].lanes = [{ lane: 0, speed: 95, occ: 10 }];
+  const m2 = matchVDsToRoute(idx, [v]);
+  markForming(m2, new SpeedHistory(), {}, 1000);
+  assert.ok(!m2[0].forming);
+});
+
+test('公路局公告與看板：只留影響行車的內容、投影到路線上且同方向', async () => {
+  const { normalizeVCMS, normalizeCMS, directionFromText } = await import('../public/js/core/normalize.js');
+  const { matchNotices } = await import('../public/js/core/traffic.js');
+  const idx = route(); // 往北
+  const at = (a) => pointAtAlong(idx, a);
+  const vcms = {
+    VCMSes: [
+      { VCMSID: 1, PositionLon: at(3000)[0], PositionLat: at(3000)[1], Title: '台3線北上10K封閉外車道進行邊坡工程', VCMSCategory: 5, Description: '' },
+      { VCMSID: 2, PositionLon: at(4000)[0], PositionLat: at(4000)[1], Title: '台3線南下12K施工封閉內車道', VCMSCategory: 5, Description: '' },
+      { VCMSID: 3, PositionLon: at(5000)[0], PositionLat: at(5000)[1], Title: '石虎出沒路段', VCMSCategory: 1, Description: '請小心駕駛' },
+      { VCMSID: 4, PositionLon: at(6000)[0], PositionLat: at(6000)[1], Title: '某景點', VCMSCategory: 2, Description: '施工' },
+    ],
+  };
+  const ev = normalizeVCMS(vcms);
+  assert.deepEqual(ev.map((x) => x.id), ['VCMS:1', 'VCMS:2']);
+  assert.equal(ev[0].type, 'closure');
+  assert.equal(directionFromText('台9線雙向'), null);
+  const signs = normalizeCMS(
+    { CMSs: [{ CMSID: 'A', PositionLon: at(9000)[0], PositionLat: at(9000)[1], RoadName: '台9線', RoadDirection: 'N' }, { CMSID: 'B', PositionLon: at(9500)[0], PositionLat: at(9500)[1], RoadDirection: 'N' }] },
+    { CMSLives: [{ CMSID: 'A', Status: 0, Messages: [{ Text: '前方事故　回堵2公里' }] }, { CMSID: 'B', Status: 0, Messages: [{ Text: '行車請保持車距' }] }] },
+  );
+  assert.equal(signs.length, 1);
+  assert.equal(signs[0].type, 'jam');
+  const on = matchNotices(idx, [...ev, ...signs, { ...signs[0], id: 'dup' }]);
+  // 南下那則方向相反不算；重複看板文字只留一則
+  assert.deepEqual(on.map((x) => x.text), ['台3線北上10K封閉外車道進行邊坡工程', '前方事故 回堵2公里']);
+});

@@ -18,6 +18,9 @@ export const DEFAULTS = {
   onsetMaxHighwayKmh: 50,
   onsetMaxCityKmh: 25,
   divergeMeters: 40, // 替代路線離開原路線超過 40 m 視為分岔
+  denseOccPct: 28, // 占有率（車道被車佔用的時間比例）達此值＝車流密集，常比車速先變化
+  denseMaxKmh: 80, // …且車速低於此值（國道）
+  denseMaxHighwayKmh: 50, // …（省道快速公路）
 };
 
 /** 依道路等級取值：國道 / 省道快速公路 / 市區 */
@@ -26,6 +29,13 @@ const byCls = (cls, freeway, highway, city) => (cls === 'freeway' ? freeway : cl
 /** 平均有效車道速度（TDX 無效值為 -99 或 0 ） */
 export function avgLaneSpeed(lanes) {
   const v = (lanes || []).map((l) => l.speed).filter((s) => Number.isFinite(s) && s > 0);
+  if (!v.length) return null;
+  return v.reduce((a, b) => a + b, 0) / v.length;
+}
+
+/** 平均有效車道占有率（%），無資料回傳 null */
+export function avgLaneOcc(lanes) {
+  const v = (lanes || []).map((l) => l.occ).filter((x) => Number.isFinite(x) && x >= 0 && x <= 100);
   if (!v.length) return null;
   return v.reduce((a, b) => a + b, 0) / v.length;
 }
@@ -62,6 +72,7 @@ export function matchVDsToRoute(index, vds, opt = {}) {
       road: vd.road,
       along: proj.along,
       speed,
+      occ: avgLaneOcc(link.lanes),
       lanes: link.lanes,
       hist: link.hist || null,
       loc: vd.loc ?? null,
@@ -113,6 +124,14 @@ export function markForming(matches, history, opt = {}, t = Date.now() / 1000) {
       m.drop = drop;
       m.forming = drop >= o.onsetDropRatio && m.speed < maxNow;
     }
+    // 占有率高、車速開始下降：車流密集，通常幾分鐘內就會塞（市區偵測器不適用）
+    if (!m.forming && m.cls !== 'city' && m.occ !== null && m.occ !== undefined) {
+      const maxDense = m.cls === 'freeway' ? o.denseMaxKmh : o.denseMaxHighwayKmh;
+      if (m.occ >= o.denseOccPct && m.speed < maxDense) {
+        m.forming = true;
+        m.dense = true;
+      }
+    }
   }
   return matches;
 }
@@ -137,6 +156,7 @@ export function congestionZones(matches, opt = {}, incidents = []) {
       road: m.road,
       cls: m.cls,
       kind: jam ? 'jam' : 'forming',
+      dense: !jam && !!m.dense,
     });
   }
   for (const inc of incidents) {
@@ -160,6 +180,7 @@ export function congestionZones(matches, opt = {}, incidents = []) {
       if (p.speed !== null) z.speeds.push(p.speed);
       if (p.road && !z.roads.includes(p.road)) z.roads.push(p.road);
       if (p.text) z.texts.push(p.text);
+      if (p.dense) z.dense = true;
       if (rank[p.kind] > rank[z.kind]) z.kind = p.kind;
     } else {
       zones.push({
@@ -168,6 +189,7 @@ export function congestionZones(matches, opt = {}, incidents = []) {
         speeds: p.speed !== null ? [p.speed] : [],
         roads: p.road ? [p.road] : [],
         texts: p.text ? [p.text] : [],
+        dense: !!p.dense,
         cls: p.cls,
         kind: p.kind,
       });
@@ -182,6 +204,7 @@ export function congestionZones(matches, opt = {}, incidents = []) {
     avgSpeed: z.speeds.length ? Math.round(z.speeds.reduce((a, b) => a + b, 0) / z.speeds.length) : null,
     roads: z.roads,
     texts: z.texts,
+    dense: z.dense,
     cls: z.cls,
     kind: z.kind,
   }));
@@ -197,6 +220,26 @@ export function matchIncidents(index, incidents, maxDist = 80) {
     out.push({ along: pr.along, text: e.text, road: e.road, length: e.length });
   }
   return out;
+}
+
+/**
+ * 施工／管制公告、電子看板 投影到路線上（只當提醒，不加時間）。
+ * 同一段文字只留第一個（同一則訊息常常好幾面看板都在播）。
+ * 回傳 [{ id, along, text, src, type }]，依沿線距離排序
+ */
+export function matchNotices(index, notices, maxDist = 60) {
+  const out = [];
+  const seen = new Set();
+  for (const e of notices || []) {
+    const pr = projectOnRoute(index, [e.lon, e.lat]);
+    if (pr.dist > maxDist) continue;
+    if (e.bearing !== null && e.bearing !== undefined && angleDiff(e.bearing, bearingAtAlong(index, pr.along)) > 90) continue;
+    const key = String(e.text).replace(/\s+/g, '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ id: e.id, along: pr.along, text: e.text, src: e.src, type: e.type });
+  }
+  return out.sort((a, b) => a.along - b.along);
 }
 
 /**

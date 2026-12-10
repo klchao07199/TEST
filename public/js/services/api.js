@@ -248,6 +248,18 @@ export async function fetchCCTV(bbox) {
   }
 }
 
+/** 施工／管制公告、電子看板內容（只當提醒，不改變路線時間） */
+export async function fetchNotices(bbox) {
+  try {
+    if (await isStatic()) return [];
+    if (await isEdge()) return await edgeCall('notices', bbox);
+    const j = await getJSON(`api/notices?bbox=${bboxParam(bbox)}`, { timeout: 20000 });
+    return j.notices || [];
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchIncidents(bbox) {
   try {
     if ((await isEdge()) || (await isStatic())) return []; // 事件資料需 TDX 金鑰，Cloudflare 版不提供

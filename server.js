@@ -144,6 +144,7 @@ const api = {
     segments: (await getETag()).filter((s) => inBBox({ lon: s.from[0], lat: s.from[1] }, bbox) || inBBox({ lon: s.to[0], lat: s.to[1] }, bbox)),
   }),
   '/api/cctv': async (bbox) => ({ cctv: (await getCCTV()).filter((c) => inBBox(c, bbox)) }),
+  '/api/notices': async (bbox) => ({ notices: (await source.notices().catch(() => [])).filter((v) => inBBox(v, bbox)) }),
   '/api/incidents': async (bbox) => ({ incidents: (await source.incidents().catch(() => [])).filter((v) => inBBox(v, bbox)) }),
   '/api/osm': async (bbox) => osmFeatures(bbox),
   '/api/trace': async (bbox) => {

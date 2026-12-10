@@ -1,9 +1,9 @@
 // 路線規劃器：取得候選路線 → 剔除巷弄 → 套用即時路況 → 找出最快路線
 // 也負責「繞過壅塞」：在壅塞點兩側加中繼點，逼出不同路線。
 import { routeRoads } from '../core/roads.js';
-import { buildRouteIndex, setDurations, bearingAtAlong, pointAtAlong, offsetPoint, timeAtAlong } from '../core/geo.js';
+import { buildRouteIndex, setDurations, bearingAtAlong, pointAtAlong, offsetPoint, timeAtAlong, haversine, bearing as bearingOf } from '../core/geo.js';
 import { analyzeAlleys } from '../core/alley.js';
-import { matchVDsToRoute, congestionZones, markForming, matchIncidents, divergenceAlong, matchETagSegments } from '../core/traffic.js';
+import { matchVDsToRoute, congestionZones, markForming, matchIncidents, matchNotices, divergenceAlong, matchETagSegments } from '../core/traffic.js';
 import { predictedDurations, speedSlope } from '../core/predict.js';
 import { traceMatches } from '../core/trace.js';
 
@@ -46,8 +46,46 @@ export function evaluate(r, ctx = {}, currentAlong = 0) {
   const penalty = zones.filter((z) => z.kind === 'incident').length * 300;
   r.matches = matches;
   r.zones = zones;
+  r.notices = matchNotices(r.index, ctx.notices || []); // 只提醒，不影響時間
   r.trafficDuration = r.index.duration + penalty;
   return r;
+}
+
+/**
+ * 排序分數（秒）：含即時路況的抵達時間，加上塞車風險。
+ * 只用在比較，畫面上顯示的仍是預估抵達時間；距離不列入。
+ */
+export function routeScore(r) {
+  let risk = 0;
+  for (const z of r.zones || []) risk += z.kind === 'jam' ? 120 : z.kind === 'forming' ? 90 : 0;
+  return r.trafficDuration + Math.min(risk, 180);
+}
+const byScore = (a, b) => routeScore(a) - routeScore(b);
+
+/**
+ * 走廊探索：在起訖點中段的左右兩側放中繼點（直線距離的 12% 與 25%，3～20 公里），
+ * 讓導航引擎找出其他平行道路（例如國1／國3、國道／省道）。短程（< 8 公里）不需要。
+ */
+export async function corridorCandidates(origin, dest, ctx, deps) {
+  const d = haversine(origin, dest);
+  if (d < 8000) return [];
+  const mid = [(origin[0] + dest[0]) / 2, (origin[1] + dest[1]) / 2];
+  const brg = bearingOf(origin, dest);
+  const vias = [];
+  for (const k of [0.12, 0.25]) {
+    const off = Math.min(20000, Math.max(3000, d * k));
+    for (const side of [90, -90]) vias.push(offsetPoint(mid, brg + side, off));
+  }
+  const results = await Promise.allSettled(vias.map((v) => deps.fetchRoutes([origin, v, dest], { alternatives: 0 })));
+  const out = [];
+  for (const res of results) {
+    if (res.status !== 'fulfilled' || !res.value?.[0]) continue;
+    const r = evaluate(wrapRoute(res.value[0]), ctx);
+    // 中繼點本身落在小巷裡、繞回頭的路線，時間自然比較慢，排序時會被淘汰
+    r.corridor = true;
+    out.push(r);
+  }
+  return out;
 }
 
 // 去除重複路線：走的道路順序相同、距離相差 2 公里內，就算同一條（只是中繼點不同、差幾十公尺）
@@ -77,28 +115,37 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [] } = {}) {
     }
   }
   // 最快的路線因為經過巷弄被排除（或全部都經過巷弄）→ 在巷弄周圍加中繼點，逼路線改走大路
-  const bestValid = routes.filter((r) => r.alley.valid).sort((a, b) => a.trafficDuration - b.trafficDuration)[0];
-  const fastestBad = routes.filter((r) => !r.alley.valid).sort((a, b) => a.trafficDuration - b.trafficDuration)[0];
+  const bestValid = routes.filter((r) => r.alley.valid).sort(byScore)[0];
+  const fastestBad = routes.filter((r) => !r.alley.valid).sort(byScore)[0];
   if (fastestBad && (!bestValid || fastestBad.trafficDuration < bestValid.trafficDuration - 60)) {
     routes.push(...(await alleyAvoidCandidates(fastestBad, origin, dest, ctx, deps)));
   }
-  // 主要路線有壅塞時，嘗試繞過
-  const first = routes.find((r) => r.alley.valid) || routes[0];
-  if (first?.zones.length) {
-    const detours = await detourCandidates(first, origin, dest, ctx, deps);
-    routes.push(...detours);
-  }
+  // 多找幾條走廊（例如另一條國道、平行的省道），全部用「含即時路況的抵達時間」比
+  routes.push(...(await corridorCandidates(origin, dest, ctx, deps)));
+  // 目前最快的兩條若有塞車，再試著繞過塞車路段
+  const top = routes.filter((r) => r.alley.valid).sort(byScore).slice(0, 2);
+  for (const r of top) if (r.zones.length) routes.push(...(await detourCandidates(r, origin, dest, ctx, deps)));
   const seen = new Map();
   routes = routes.filter((r) => {
     const k = routeKey(r);
-    if (seen.has(k)) {
-      if (r.via) seen.get(k).via = true; // 指定經過點剛好跟既有路線相同
+    const old = seen.get(k);
+    if (old) {
+      if (r.via) old.via = true; // 指定經過點剛好跟既有路線相同
       return false;
     }
     seen.set(k, r);
     return true;
   });
-  routes.sort((a, b) => Number(b.alley.valid) - Number(a.alley.valid) || a.trafficDuration - b.trafficDuration);
+  // 規則：不走巷弄；其中「最快抵達」排第一，距離完全不列入考慮；
+  // 時間差不多（3 分鐘內）時，選沒有塞車的那條（塞車常會越來越嚴重）
+  routes.sort((a, b) => Number(b.alley.valid) - Number(a.alley.valid) || byScore(a, b));
+  // 清單：可走的路線最多 6 條（加上你指定的經過點）；經過巷弄的只留比最快可走路線還快的 1 條，說明為什麼沒選它
+  // 比最快的慢超過一半的路線沒有參考價值，不列出（你指定的經過點例外）
+  const okAll = routes.filter((r) => r.alley.valid);
+  const okList = okAll.filter((r) => r.via || !okAll.length || r.trafficDuration <= okAll[0].trafficDuration * 1.5);
+  const bestT = okList.length ? routeScore(okList[0]) : Infinity;
+  const badOne = routes.find((r) => !r.alley.valid && routeScore(r) < bestT);
+  routes = [...okList.filter((r, i) => i < 6 || r.via), ...(badOne ? [badOne] : [])];
   // 一律不走巷弄：找不到就回傳 null，不導航
   return { routes, best: routes.find((r) => r.alley.valid) || null };
 }
