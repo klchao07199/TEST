@@ -41,6 +41,7 @@ const S = {
 };
 
 // ---------------------------------------------------------------- 地圖
+// 地圖方向：永遠北方朝上（使用者要求），導航時也不旋轉地圖，只轉自己位置的箭頭
 const map = L.map('map', { zoomControl: false }).setView([25.04, 121.55], 12);
 L.tileLayer(CONFIG.tileUrl, { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
 const layers = {
