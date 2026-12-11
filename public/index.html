@@ -155,5 +155,33 @@
   <script src="vendor/leaflet/leaflet.js"></script>
   <script src="vendor/leaflet-rotate/leaflet-rotate.js"></script>
   <script type="module" src="js/app.js"></script>
+  <div id="errBar" hidden></div>
+  <script>
+    // 程式出錯時直接顯示在畫面上，不會默默卡住
+    (function () {
+      function show(msg) {
+        var b = document.getElementById('errBar');
+        if (!b) return;
+        b.textContent = '⚠️ 程式發生錯誤：' + msg;
+        b.hidden = false;
+        clearTimeout(show.t);
+        show.t = setTimeout(function () { b.hidden = true; }, 12000);
+      }
+      window.addEventListener('error', function (e) { show(e.message || '未知錯誤'); });
+      window.addEventListener('unhandledrejection', function (e) { show((e.reason && e.reason.message) || String(e.reason)); });
+      // 自我修復：15 秒後 App 還沒啟動（多半是手機裡新舊程式檔混在一起），清掉程式快取重新下載一次
+      setTimeout(function () {
+        if (window.__f14) return;
+        if (sessionStorage.getItem('f14-heal')) return show('App 啟動失敗，請檢查網路後把 App 關掉再開');
+        sessionStorage.setItem('f14-heal', '1');
+        show('App 啟動失敗，正在重新下載程式…');
+        var done = function () { location.reload(); };
+        var p = window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf('f14-data') !== 0; }).map(function (k) { return caches.delete(k); })); }) : Promise.resolve();
+        p.then(function () { return navigator.serviceWorker ? navigator.serviceWorker.getRegistrations() : []; })
+          .then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); })
+          .then(done, done);
+      }, 15000);
+    })();
+  </script>
 </body>
 </html>

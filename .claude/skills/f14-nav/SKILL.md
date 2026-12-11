@@ -43,6 +43,9 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
 - `public/js/services/api.js`：外部服務與快取（隧道資料存在 Cache Storage `f14-data-osm` 7 天）。
 - `public/js/core/*.js`：純函式（地址拆解 `address.js`、測速 `camera.js`/`speedcams.js`、語音規則 `voice.js`、路況 `traffic.js`、預測 `predict.js`…），都有單元測試。
 - `public/sw.js`：**每次改前端都要把 `VERSION`（f14-vNN）加 1，`public/js/config.js` 的 `APP_VERSION` 也要一起改成一樣**（測試會檢查）。App 每次打開／切回都會查 sw.js 版本，不同就自動重新載入（導航中等結束），畫面底下顯示版本號。，新檔案加進 `SHELL`；名稱以 `f14-data` 開頭的快取不會被清掉。
+  - 程式檔（SHELL）採「整包換新」：安裝時一次抓齊（`cache:'reload'`），之後從同一版快取讀，**絕不混用新舊檔案**（v47 以前混用會讓整個 App 卡死、按規劃沒反應）。`/data/` 資料檔走網路優先。
+  - `index.html` 有錯誤條 `#errBar`（程式出錯直接顯示）和自我修復：15 秒內 `window.__f14` 沒出現，就清快取、解除 SW、重新載入（每個分頁一次）。
+  - 測自我修復：用 Playwright 把 `js/config.js` 改成缺 export 的舊版，應看到錯誤條，約 15 秒後自動恢復。
 
 ## 四、雲端容器裡的測試方法
 

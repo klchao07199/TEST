@@ -954,7 +954,8 @@ function lateTraffic(planId) {
 
 async function plan() {
   const from = here();
-  if (!from || !S.dest) return;
+  if (!from) return toast('還在定位中，抓不到你的位置：請確認定位已開啟（設定 > 隱私權 > 定位服務），或在「起點」輸入地點', 7000);
+  if (!S.dest) return toast('請先設定目的地', 4000);
   $('planBtn').disabled = true;
   $('routeList').innerHTML = '規劃中…（取得路線、即時路況、隧道與測速資料）';
   try {
@@ -1897,8 +1898,17 @@ async function checkUpdate() {
     const tried = JSON.parse(sessionStorage.getItem('f14-reload') || '{}');
     if (tried.v === live && Date.now() - tried.t < 120_000) return;
     sessionStorage.setItem('f14-reload', JSON.stringify({ v: live, t: Date.now() }));
+    // 先讓新版整包下載完、啟用，再重新載入（否則重新載入還是舊版）
     const reg = await swReg;
-    await reg?.update().catch(() => {});
+    if (reg) {
+      await reg.update().catch(() => {});
+      const w = reg.installing || reg.waiting;
+      if (w)
+        await new Promise((res) => {
+          const t = setTimeout(res, 20000);
+          w.addEventListener('statechange', () => w.state === 'activated' && (clearTimeout(t), res()));
+        });
+    }
     location.reload();
   } catch {
     /* 沒網路：下次再查 */
