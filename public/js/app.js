@@ -1053,6 +1053,15 @@ fetch('data/hw-points.json')
   .catch(() => {});
 
 // 國道／快速道路優先（記在手機上）：改了就重新規劃
+// 巷弄規則：預設可以走巷弄（使用者 2026-12 改的規則）；關掉就回到「一律不走巷弄」
+S.ctx.allowAlleys = localStorage.getItem('f14-alley-ok') !== '0';
+$('alleyOk').checked = S.ctx.allowAlleys;
+$('alleyOk').onchange = () => {
+  S.ctx.allowAlleys = $('alleyOk').checked;
+  localStorage.setItem('f14-alley-ok', S.ctx.allowAlleys ? '1' : '0');
+  toast(S.ctx.allowAlleys ? '可以走巷弄：巷弄比較快就走巷弄' : '改回一律不走巷弄（起點、目的地在巷子裡除外）', 5000);
+  if (S.dest && !S.nav && S.routes.length) plan();
+};
 $('hwPref').checked = S.ctx.preferHighway;
 $('hwPref').onchange = () => {
   S.ctx.preferHighway = $('hwPref').checked;
@@ -1092,6 +1101,7 @@ function renderRoutes() {
     if (r.alley.forced) tags.push(`<span class="tag">⚠️ 目的地在巷子裡，找不到完全不經其他巷弄的路，已選巷弄最少的：${esc(r.alley.violations.slice(0, 2).join('、'))}</span>`);
     else if (r.alley.accessMeters > 0) tags.push(`<span class="tag">起點／目的地在巷子裡：只走進出的那段巷弄</span>`);
     if (!r.alley.valid) tags.push(`<span class="tag red">經過巷弄：${esc(r.alley.violations.slice(0, 2).join('、'))}（不採用）</span>`);
+    else if (r.alley.allowed) tags.push(`<span class="tag">經過巷弄 ${fmtDist(r.alley.alleyMeters)}：${esc(r.alley.violations.slice(0, 2).join('、'))}</span>`);
     else tags.push('<span class="tag green">無巷弄</span>');
     if (r.alley.accessMeters > 0) tags.push(`<span class="tag">起訖點巷弄接駁 ${Math.round(r.alley.accessMeters)} m</span>`);
     if (delay > 60) tags.push(`<span class="tag orange">路況延誤 +${fmtDur(delay)}</span>`);
@@ -1231,7 +1241,7 @@ async function startNav(sim) {
   $('navTop').hidden = false;
   $('chips').hidden = true; // 導航中上方空間留給導航資訊
   $('top').querySelectorAll('.row, #results').forEach((el) => (el.hidden = true));
-  speak(`開始導航，全程${fmtDist(S.active.raw.distance)}，約${fmtDur(S.active.trafficDuration)}。已避開巷弄。`);
+  speak(`開始導航，全程${fmtDist(S.active.raw.distance)}，約${fmtDur(S.active.trafficDuration)}。${S.ctx.allowAlleys ? '' : '已避開巷弄。'}`);
   announceWeather();
   S.nav.trafficTimer = setInterval(trafficTick, sim ? CONFIG.trafficRefreshMs / Number($('simSpeed').value) : CONFIG.trafficRefreshMs);
   meMarker.setIcon(NAV_ICON);
@@ -1744,7 +1754,7 @@ function showJamAlert(z, ws, div) {
     };
     speak(`注意，前方${what}，約${fmtDur(ws.etaZone)}後到達。有替代路線可節省${fmtDur(div.saving)}，請在${fmtDist(Math.max(0, dd))}內改道。`, { urgent: true, extra: true });
   } else {
-    parts.push('目前沒有更快且不經巷弄的替代路線，建議維持原路線並注意前方車流。');
+    parts.push(S.ctx.allowAlleys ? '目前沒有更快的替代路線，' : '目前沒有更快且不經巷弄的替代路線，建議維持原路線並注意前方車流。');
     $('altAccept').hidden = true;
     speak(`注意，前方${what}，約${fmtDur(ws.etaZone)}後到達，目前沒有更快的替代路線。`, { urgent: true, extra: true });
   }

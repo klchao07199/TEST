@@ -28,6 +28,8 @@ export function wrapRoute(route) {
  *   近段用即時車速、中段加趨勢、遠段混合歷史同時段車速；ETC 門架補足偵測器空白段。
  */
 export function evaluate(r, ctx = {}, currentAlong = 0) {
+  // 「可以走巷弄」開著：經過巷弄的路線一樣可以採用，跟其他路線比誰最快（巷弄長度仍記著，清單上會標示）
+  if (ctx.allowAlleys && r.alley && !r.alley.valid) r.alley = { ...r.alley, valid: true, allowed: true };
   const nowSec = (ctx.now ?? Date.now()) / 1000;
   const matches = matchVDsToRoute(r.index, ctx.vds || []);
   // 個人行車紀錄：只補在沒有即時偵測器的地方（附近 500 m 內有偵測器就不用）
@@ -182,7 +184,7 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [], budgetMs 
   const detours = await within(Promise.all(top.filter((r) => r.zones.length).map((r) => detourCandidates(r, origin, dest, ctx, deps).catch(() => []))));
   for (const d of detours) routes.push(...d);
   // 目的地（或起點）在巷子裡：只能走必要的那段巷弄，不能提早鑽巷子繞塞車
-  limitAlleyAccess(routes);
+  if (!ctx.allowAlleys) limitAlleyAccess(routes);
   const seen = new Map();
   routes = routes.filter((r) => {
     const k = routeKey(r);

@@ -768,3 +768,24 @@ test('底圖：台中 12/11 日出約 6:30、日落約 17:10，晚上自動換�
   assert.equal(resolveBasemap('亂打', false), 'emap');
   for (const b of Object.values(BASEMAPS)) assert.ok(!/key|token/i.test(b.url), '不能用要金鑰的地圖');
 });
+
+test('巷弄：開「可以走巷弄」時，經過巷弄比較快就選巷弄；關掉維持不走巷弄', async () => {
+  const { planRoutes } = await import('../public/js/services/planner.js');
+  const o = [121.0, 24.5], d = [121.0, 24.52], mid = [121.01, 24.51];
+  const mk = (names, duration) => {
+    const c = [o, mid, d];
+    return { distance: 2500, duration, geometry: { coordinates: c }, legs: [{ steps: names.map((n, i) => ({ name: n, ref: '', distance: 800, maneuver: { type: i ? 'turn' : 'depart', location: c[Math.min(i, 2)] } })) }] };
+  };
+  const deps = {
+    async fetchRoutes(points) {
+      if (points.length !== 2) return [];
+      return [mk(['中山路', '延吉街100巷', '敦化南路'], 300), mk(['中山路', '民生路', '敦化南路'], 600)];
+    },
+  };
+  const on = await planRoutes(o, d, { now: Date.now(), allowAlleys: true }, deps);
+  assert.equal(on.best.raw.duration, 300, '巷弄快 5 分鐘 → 走巷弄');
+  assert.equal(on.best.alley.allowed, true);
+  assert.equal(on.best.alley.alleyMeters, 800, '巷弄長度仍記著');
+  const off = await planRoutes(o, d, { now: Date.now() }, deps);
+  assert.equal(off.best.raw.duration, 600, '關掉 → 不走巷弄');
+});
