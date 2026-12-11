@@ -1,7 +1,7 @@
 // F14 導航：Cloudflare 版後端（免費方案；Workers 與 Pages 共用）
 //   - 靜態網頁由 Cloudflare 直接提供（public/）
 //   - /raw/...：轉送交通部公開 XML 原檔（不解析，手機自己解析；免費方案 CPU 時間很短）
-//   - /api/osm：轉送 OpenStreetMap 隧道與測速查詢，存 7 天（有設定 KV 時）
+//   - /api/osm：轉送 OpenStreetMap 隧道與測速查詢（不儲存任何查詢；快取只存在使用者手機）
 //   - /api/status：告訴手機目前是 Cloudflare 版
 
 // 與 public/js/core/osm.js 的 overpassQuery 相同（本檔不能 import，Cloudflare Pages 直接執行；測試會比對兩者一致）
@@ -38,7 +38,6 @@ const RAW = {
   },
 };
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
-const OSM_TTL = 7 * 86400_000;
 
 const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
@@ -52,14 +51,10 @@ async function raw(src, path) {
   return new Response(r.body, { headers: { 'content-type': s.type || 'application/xml; charset=utf-8', 'cache-control': `public, max-age=${Math.min(ttl, s.ttl ? 3600 : 60)}` } });
 }
 
-async function osm(url, env) {
+async function osm(url) {
   const b = (url.searchParams.get('bbox') || '').split(',').map(Number);
   if (b.length !== 4 || !b.every(Number.isFinite)) return json({ error: 'bbox=minLon,minLat,maxLon,maxLat' }, 400);
-  const key = 'osm:' + b.map((v) => v.toFixed(2)).join(',');
-  const kv = env.F14_KV;
-  const cached = kv ? await kv.getWithMetadata(key) : null;
   const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
-  if (cached?.value && Date.now() - (cached.metadata?.t || 0) < OSM_TTL) return new Response(cached.value, { headers });
   try {
     const r = await fetch(OVERPASS, {
       method: 'POST',
@@ -69,10 +64,8 @@ async function osm(url, env) {
     });
     if (!r.ok) throw new Error(`Overpass ${r.status}`);
     const text = await r.text();
-    if (kv) await kv.put(key, text, { metadata: { t: Date.now() } }).catch(() => {});
     return new Response(text, { headers });
   } catch (e) {
-    if (cached?.value) return new Response(cached.value, { headers }); // 暫時連不上：沿用舊資料
     return json({ error: String(e.message || e) }, 502);
   }
 }
@@ -83,7 +76,7 @@ export default {
     const p = url.pathname;
     try {
       if (p === '/api/status') return json({ edge: true, source: '高速公路局 + 公路局', live: true, cameras: 0 });
-      if (p === '/api/osm') return await osm(url, env);
+      if (p === '/api/osm') return await osm(url);
       const m = /^\/raw\/(fw|thb|thbcctv|moi)\/(.+)$/.exec(p);
       if (m) return await raw(m[1], m[2]);
       if (p.startsWith('/api/')) return json({ error: 'Cloudflare 版不提供此功能' }, 404);

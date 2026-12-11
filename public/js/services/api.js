@@ -380,22 +380,23 @@ export async function fetchIncidents(bbox) {
   }
 }
 
-/** 個人行車紀錄：讀取路線範圍內的歷史格子 → Map(key -> hist) */
+/** 個人行車紀錄：只存在這支手機（localStorage），不會上傳到網站或任何伺服器 */
 export async function fetchTrace(bbox) {
   try {
-    if ((await isEdge()) || (await isStatic())) return traceStore().query(bbox);
-    const j = await getJSON(`api/trace?bbox=${bboxParam(bbox)}`, { timeout: 15000 });
-    return new Map((j.cells || []).map((c) => [c.k, c.hist]));
+    return traceStore().query(bbox);
   } catch {
     return new Map();
   }
 }
 
-/** 個人行車紀錄：上傳（失敗就丟掉，不影響導航） */
+/** 個人行車紀錄：存到這支手機（不上傳） */
 export function postTrace(samples) {
   if (!samples.length) return;
-  if (edge === true || edge === 'static') return traceStore().addSamples(samples);
-  fetch('api/trace', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(samples), keepalive: true }).catch(() => {});
+  try {
+    traceStore().addSamples(samples);
+  } catch {
+    /* 手機空間滿了：略過，不影響導航 */
+  }
 }
 
 let moiCams = null;

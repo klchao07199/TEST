@@ -14,7 +14,6 @@ import { MOI_CAMERA_CSV } from './public/js/core/speedcams.js';
 import { createSource } from './lib/sources.js';
 import { HistoryStore, linkAvg } from './lib/history.js';
 import { overpassQuery, parseOverpass } from './public/js/core/osm.js';
-import { parseCellKey } from './public/js/core/trace.js';
 
 const OVERPASS = process.env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter';
 // 隧道與測速位置很少變動：查到就存檔（data/osm-cache.json），7 天內不重查；
@@ -52,7 +51,6 @@ const RECORD = process.env.RECORD_HISTORY !== '0';
 
 const source = createSource();
 const history = await new HistoryStore(join(DATA_DIR, 'history.json')).load();
-const traces = await new HistoryStore(join(DATA_DIR, 'trace.json')).load(); // 個人行車紀錄
 const health = { vd: null, etag: null, cctv: null, lastError: '' };
 
 // ---------------------------------------------------------------- 測速照相
@@ -103,10 +101,9 @@ if (RECORD) {
   setInterval(recordTick, 60_000).unref();
   setInterval(() => history.save().catch((e) => console.warn('歷史資料存檔失敗', e.message)), 600_000).unref();
 }
-setInterval(() => traces.save().catch((e) => console.warn('行車紀錄存檔失敗', e.message)), 300_000).unref();
 for (const sig of ['SIGINT', 'SIGTERM'])
   process.on(sig, async () => {
-    await Promise.all([history.save(), traces.save()]).catch(() => {});
+    await history.save().catch(() => {});
     process.exit(0);
   });
 
@@ -153,39 +150,12 @@ const api = {
   '/api/notices': async (bbox) => ({ notices: (await source.notices().catch(() => [])).filter((v) => inBBox(v, bbox)) }),
   '/api/incidents': async (bbox) => ({ incidents: (await source.incidents().catch(() => [])).filter((v) => inBBox(v, bbox)) }),
   '/api/osm': async (bbox) => osmFeatures(bbox),
-  '/api/trace': async (bbox) => {
-    const now = Date.now();
-    const cells = [];
-    for (const k of traces.data.keys()) {
-      const p = parseCellKey(k);
-      if (!p || !inBBox(p, bbox)) continue;
-      const hist = traces.ahead(k, now, 6, 2);
-      if (hist) cells.push({ k, hist });
-    }
-    return { cells };
-  },
   '/api/cameras': async (bbox) => ({ cameras: cameras.filter((c) => inBBox(c, bbox)), total: cameras.length }),
 };
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
-    if (url.pathname === '/api/trace' && req.method === 'POST') {
-      // 手機上傳行車紀錄：[{ k, v, t }]
-      let body = '';
-      for await (const chunk of req) {
-        body += chunk;
-        if (body.length > 1_000_000) return sendJSON(res, 413, { error: 'too large' });
-      }
-      let n = 0;
-      for (const r of JSON.parse(body || '[]')) {
-        if (typeof r?.k === 'string' && parseCellKey(r.k) && Number.isFinite(r.v) && Number.isFinite(r.t)) {
-          traces.record(r.k, Math.max(1, r.v), r.t); // 停等（0 km/h）也算，記為 1
-          n++;
-        }
-      }
-      return sendJSON(res, 200, { saved: n });
-    }
     const handler = api[url.pathname];
     if (handler) {
       if (url.pathname === '/api/status') return sendJSON(res, 200, await handler());
@@ -214,5 +184,5 @@ server.listen(PORT, () => {
   console.log(`路況來源：${source.name}`);
   console.log(`測速照相（政府開放資料）：${cameras.length} 筆${cameras.length ? '' : '，將改用 OpenStreetMap 資料'}`);
   console.log(`歷史路況：${RECORD ? `記錄中（已有 ${history.size} 個偵測器方向）` : '未啟用'}`);
-  console.log(`個人行車紀錄：${traces.size} 個路段格`);
+  console.log('個人行車紀錄、目的地、我的最愛：只存在使用者手機，伺服器不收');
 });

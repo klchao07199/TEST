@@ -29,6 +29,7 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
 - **背景音樂**：開關「🎵 播報時暫停音樂，說完自動恢復」（預設開，存 `f14-music-resume`）→ `navigator.audioSession.type = 'transient-solo'`；關掉用 `auto`。提示音的 AudioContext 不用時要 `suspend()`，否則其他 App 的音樂停住不會恢復。iOS 上這個模式有已知問題（WebKit bug 264473），容器裡無法驗證，要請使用者實機回報。
 - **路況顏色**（`public/js/core/traffic.js` 的 `speedClass`）：
   車速 0 且持續 2 分鐘以上 深咖啡 `#3b1a08`；未滿 20 咖啡 `#8b4513`；20～39 紅；40～59 橘；60 以上綠；沒資料維持藍色。事故施工是紫色虛線。
+- **隱私：每個人的導航紀錄只存在自己的手機**（目的地、我的最愛、搜尋、個人行車紀錄都放 localStorage / Cache Storage）。網站與伺服器不收、不存任何人的查詢或軌跡；不要加 KV、資料庫或上傳 API。
 - **不能影響使用者另一個 Cloudflare 專案 kl-fishing。**
 
 ## 三、架構速覽

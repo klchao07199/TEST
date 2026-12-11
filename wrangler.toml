@@ -7,7 +7,4 @@ compatibility_date = "2026-11-01"
 directory = "./public"
 binding = "ASSETS"
 
-# OSM 隧道／測速查詢快取（KV，免費）；部署腳本會自動建立並填入 id
-# [[kv_namespaces]]
-# binding = "F14_KV"
-# id = ""
+# 不使用 KV 等任何儲存：網站不保存使用者的查詢、目的地或行車紀錄
