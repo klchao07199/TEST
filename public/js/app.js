@@ -9,6 +9,7 @@ import { pickHighwayPreferred, hwPointsFromData } from './core/highway.js';
 import { parseFuel, parseParking, nearby, alongRoute } from './core/poi.js';
 import { BASEMAPS, BASEMAP_CHOICES, isNight, resolveBasemap } from './core/basemap.js';
 import { findGoogleMapsUrl, parseGoogleMapsUrl, sharedTitle } from './core/gmaps.js';
+import { jetSVG, sweepForSpeed, wingTransform, SWEEP_MIN } from './core/jet.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
 import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.js';
 import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tunnelLaneReport, tunnelCameras } from './core/tunnel.js';
@@ -87,11 +88,11 @@ const layers = {
   cams: L.layerGroup().addTo(map),
 };
 const DOT_ICON = L.divIcon({ className: '', html: '<div class="me-icon"></div>', iconSize: [22, 22] });
-// 導航中：寫實雙座三角翼戰鬥機（Gripen F 外形，機頭指向行進方向）
+// 導航中：F-14 可變後掠翼戰鬥機（機頭指向行進方向；機翼後掠角跟著車速變，見 core/jet.js）
 const NAV_ICON = L.divIcon({
   className: '',
-  html: '<div class="me-nav"><img src="img/f14-jet.svg" width="60" height="60" alt="" draggable="false" /></div>',
-  iconSize: [60, 60],
+  html: `<div class="me-nav">${jetSVG(SWEEP_MIN, 64)}</div>`,
+  iconSize: [64, 64],
 });
 const meMarker = L.marker([0, 0], { icon: DOT_ICON, zIndexOffset: 1000, interactive: false });
 let northUp = localStorage.getItem('f14-northup') === '1';
@@ -106,6 +107,19 @@ function setMeHeading(deg) {
     if (Math.abs(diff) >= 3) map.setBearing(want); // 小抖動不轉，免得畫面晃
   }
   drawMeArrow();
+}
+/** 機翼後掠角跟著車速：50 以下全張開、100 收一半、超過 100 收到最大 */
+let jetSweep = null;
+function setJetSweep(kmh) {
+  const sw = Math.round(sweepForSpeed(kmh));
+  if (sw === jetSweep) return;
+  const el = meMarker.getElement();
+  const l = el?.querySelector('.jet .wl');
+  const r = el?.querySelector('.jet .wr');
+  if (!l || !r) return;
+  jetSweep = sw;
+  l.style.transform = wingTransform('L', sw);
+  r.style.transform = wingTransform('R', sw);
 }
 function drawMeArrow() {
   const el = meMarker.getElement()?.querySelector('.me-nav');
@@ -1320,6 +1334,7 @@ async function startNav(sim) {
   announceWeather();
   S.nav.trafficTimer = setInterval(trafficTick, sim ? CONFIG.trafficRefreshMs / Number($('simSpeed').value) : CONFIG.trafficRefreshMs);
   meMarker.setIcon(NAV_ICON);
+  jetSweep = null;
   S.nav.follow = true;
   updateDestSave();
   // 導航畫面：地圖最大化，只留預計抵達時間與剩餘距離（加上語音、結束兩個小按鈕）
@@ -1487,6 +1502,7 @@ function followMe(latlng, zoom, animate) {
 
 /** 每次位置更新 */
 function onPosition(p, speedKmh) {
+  setJetSweep(speedKmh);
   const n = S.nav;
   const r = S.active;
   if (!n || !r) return;
@@ -2062,4 +2078,4 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `
 loadStatus();
 startGeolocation();
 updateButtons();
-window.__f14 = { S, map, drawRoutes }; // 除錯用
+window.__f14 = { S, map, drawRoutes, setJetSweep }; // 除錯用

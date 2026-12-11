@@ -826,3 +826,19 @@ test('Google 地圖連結：地點、路線規劃（真實分享連結格式）'
   assert.deepEqual(s.points[0], { name: '台中市政府', p: null });
   assert.deepEqual(parseGoogleMapsUrl('https://maps.google.com/?q=24.16,120.64').points[0].p, [120.64, 24.16]);
 });
+
+test('F-14 游標：機翼後掠角跟著車速（50 以下全開、100 收一半、超過 100 收到最大）', async () => {
+  const { sweepForSpeed, SWEEP_MIN, SWEEP_MAX, wingTransform, jetSVG } = await import('../public/js/core/jet.js');
+  assert.equal(SWEEP_MIN, 20);
+  assert.equal(SWEEP_MAX, 68);
+  assert.equal(sweepForSpeed(0), 20);
+  assert.equal(sweepForSpeed(50), 20);
+  assert.equal(sweepForSpeed(75), 32);
+  assert.equal(sweepForSpeed(100), 44, '100 剛好收一半');
+  assert.equal(sweepForSpeed(100.1), 68);
+  assert.equal(sweepForSpeed(130), 68);
+  assert.equal(sweepForSpeed(null), 20, '沒有車速 → 翅膀張開');
+  assert.equal(wingTransform('L', 44), 'translate(36px, 48px) rotate(-44deg)');
+  assert.equal(wingTransform('R', 44), 'translate(64px, 48px) rotate(44deg)');
+  assert.ok(jetSVG().includes('class="wing wl"'));
+});
