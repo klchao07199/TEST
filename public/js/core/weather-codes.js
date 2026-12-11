@@ -46,3 +46,28 @@ export function drivingHint({ code, precipProb, windKmh, visibilityM }) {
   if (windKmh >= 50) hints.push('強風，行經橋梁與隧道出口請握穩方向盤');
   return hints;
 }
+
+/**
+ * 特殊天氣（要用語音提醒的）：大霧、颱風等級強風、雷雨、豪大雨、路面結冰。
+ * 一般叮嚀（夜間、悶熱、小陣風…）不算。回傳要念的短句陣列。
+ * 颱風：免費的 Open-Meteo 沒有颱風警報，以風力判斷——平均風 8 級（62 km/h）以上或陣風 10 級（89 km/h）以上。
+ */
+export function specialWeather(w) {
+  const out = [];
+  const vis = Number.isFinite(w.visibility) ? w.visibility : null;
+  if (w.wind >= 62 || w.gust >= 89) out.push(`颱風等級強風，陣風${Math.max(w.gust || 0, w.wind || 0)}公里`);
+  if ([45, 48].includes(w.code) || (vis !== null && vis < 1000)) out.push(vis !== null && vis < 1000 ? `大霧，能見度只有${Math.max(50, Math.round(vis / 50) * 50)}公尺` : '大霧');
+  if (w.code >= 95) out.push('雷雨');
+  if (w.rain >= 10 || [65, 82].includes(w.code)) out.push('豪大雨');
+  if (Number.isFinite(w.temp) && w.temp <= 3) out.push('低溫，路面可能結冰');
+  return out;
+}
+
+/** 天氣語音：只念溫度、風速、會不會下雨；有特殊天氣才多一句 */
+export function weatherSpeech(w) {
+  if (!w) return '';
+  const prob = Math.max(Number.isFinite(w.precipProb) ? w.precipProb : 0, Number.isFinite(w.soonProb) ? w.soonProb : 0);
+  const rain = w.rain > 0 ? '正在下雨' : prob >= 50 ? `可能會下雨，機率${prob}%` : '不會下雨';
+  const sp = specialWeather(w);
+  return `溫度${w.temp}度，風速${w.wind}公里，${rain}${sp.length ? `。特殊天氣：${sp.join('、')}` : ''}。`;
+}

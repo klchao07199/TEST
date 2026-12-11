@@ -641,3 +641,14 @@ test('多個目的地：依序經過停靠點，路線包含所有點', async ()
   assert.equal(r.stops, 1);
   assert.ok(r.alley.valid);
 });
+
+test('天氣語音：只念溫度、風速、下雨；特殊天氣才多講', async () => {
+  const { weatherSpeech } = await import('../public/js/core/weather-codes.js');
+  const nice = weatherSpeech({ temp: 28, wind: 12, gust: 20, rain: 0, precipProb: 10, soonProb: 20, code: 1, visibility: 20000, isDay: 0, feels: 36 });
+  assert.equal(nice, '溫度28度，風速12公里，不會下雨。');
+  assert.match(weatherSpeech({ temp: 25, wind: 8, rain: 0, precipProb: 30, soonProb: 70, code: 3 }), /可能會下雨，機率70%/);
+  assert.match(weatherSpeech({ temp: 25, wind: 8, rain: 1.2, code: 61 }), /正在下雨。$/);
+  assert.match(weatherSpeech({ temp: 18, wind: 5, rain: 0, code: 45, visibility: 300 }), /特殊天氣：大霧，能見度只有300公尺/);
+  assert.match(weatherSpeech({ temp: 26, wind: 70, gust: 110, rain: 25, code: 65 }), /特殊天氣：颱風等級強風，陣風110公里、豪大雨/);
+  for (const t of [nice]) assert.doesNotMatch(t, /注意|小心|平安|夜間|體感/);
+});

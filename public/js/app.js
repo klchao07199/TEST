@@ -4,6 +4,7 @@ import { speedSegments, SPEED_COLORS, StopTracker } from './core/traffic.js';
 import { destFromSpeech } from './core/address.js';
 import { isHighwayStep, isSilentStep, turnThresholds, cameraDistances, overSpeedRule } from './core/voice.js';
 import { CONFIG } from './config.js';
+import { weatherSpeech } from './core/weather-codes.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
 import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.js';
 import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tunnelLaneReport, tunnelCameras } from './core/tunnel.js';
@@ -285,22 +286,6 @@ async function refreshWeather() {
 }
 setInterval(refreshWeather, CONFIG.weatherRefreshMs);
 
-/** 天氣念給你聽：跟畫面同樣的四項（天氣與溫度、下雨、風、第四項提醒） */
-function wxSpeech(w) {
-  if (!w) return '';
-  const say = (t) =>
-    String(t)
-      .replace(/(\d+)\+\s*km/g, '$1公里以上')
-      .replace(/km\/h/g, '公里')
-      .replace(/\bkm\b/g, '公里')
-      .replace(/°C/g, '度')
-      .replace(/[：:]/g, '，');
-  const rain = w.rain > 0 ? '正在下雨' : '沒下雨';
-  const prob = Number.isFinite(w.precipProb) ? `，降雨機率${w.precipProb}%` : '';
-  const extra = w.extra ? `，${say(w.extra.text).replace(/（(\d+)%）/, '，機率$1%')}` : '';
-  return `${w.text}${w.temp}度，${rain}${prob}，風速${w.wind}公里${extra}。`;
-}
-
 /** 開始導航時念一次天氣（出發地＋目的地抵達時） */
 async function announceWeather() {
   const n = S.nav;
@@ -309,10 +294,10 @@ async function announceWeather() {
   await refreshWeather().catch(() => {});
   if (S.nav !== n) return;
   const parts = [];
-  if (S.wxHere) parts.push(`天氣，目前位置：${wxSpeech(S.wxHere)}`);
+  if (S.wxHere) parts.push(`目前位置，${weatherSpeech(S.wxHere)}`);
   const t = S.wxDestArrive;
   const clockSay = t ? `${new Date(t.getTime() + 8 * 3600_000).getUTCHours()}點${String(new Date(t.getTime() + 8 * 3600_000).getUTCMinutes()).padStart(2, '0')}分` : '';
-  if (S.wxDest) parts.push(`目的地${t ? `${clockSay}抵達時` : ''}：${wxSpeech(S.wxDest)}`);
+  if (S.wxDest) parts.push(`目的地${t ? `${clockSay}抵達時` : ''}，${weatherSpeech(S.wxDest)}`);
   if (parts.length) speak(parts.join(''));
 }
 
