@@ -622,6 +622,13 @@ async function importGoogleMaps(text) {
     const url = found.short ? await api.resolveGoogleShort(found.url) : found.url;
     const parsed = parseGoogleMapsUrl(url);
     if (!parsed) throw new Error('看不懂這個連結');
+    // 只有一個地名、沒有座標（例如 ?q=台中市政府）：同名地點可能很多，列出搜尋結果讓你點，不自己猜
+    if (parsed.points.length === 1 && !parsed.points[0].p) {
+      $('dest').value = parsed.points[0].name;
+      toast('這個 Google 連結只有地名，請從清單點選正確的地點', 5000);
+      search('dest', setDest);
+      return true;
+    }
     // 沒有座標的地點（只有地名或地址）：用 F14 自己的地名搜尋找
     const pts = [];
     for (const x of parsed.points.slice(-(MAX_DESTS + 1))) {
