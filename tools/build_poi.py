@@ -39,7 +39,7 @@ fuel = []; fg = Grid(); skip = collections.Counter()
 for r in places:
     cat = ((r['taxonomy'] or {}).get('primary') or '')
     if cat not in ('gas_station', 'fueling_station'): continue
-    name = ((r['names'] or {}).get('primary') or '').replace('\ufffd', '').strip()
+    name = re.sub(r'[\ud800-\udfff\ufffd]', '', ((r['names'] or {}).get('primary') or '')).strip()
     if (r['confidence'] or 0) < 0.5: skip['低可信度'] += 1; continue
     if (r['operating_status'] or '') in ('permanently_closed', 'closed'): skip['已歇業'] += 1; continue
     if re.search(r'漁船|漁港|機車行|充電|換電|Gogoro|GoStation|洗車廠', name, re.I): skip['非汽車加油'] += 1; continue
