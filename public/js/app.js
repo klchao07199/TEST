@@ -107,7 +107,12 @@ function toast(msg, ms = 3000) {
 }
 
 const speech = { last: new Map() };
-function speak(text, { key, minGapMs = 0, urgent = false } = {}) {
+/**
+ * extra：轉彎、測速以外的語音（超速、施工、塞車、隧道、重新規劃…）。
+ * 市區導航時這些只顯示文字、不出聲；高速公路照常播報
+ */
+function speak(text, { key, minGapMs = 0, urgent = false, extra = false } = {}) {
+  if (extra && S.nav && !highwayAt(S.nav.along)) return;
   if (key) {
     const t = speech.last.get(key) || 0;
     if (Date.now() - t < minGapMs) return;
@@ -970,6 +975,11 @@ async function startNav(sim) {
   meMarker.setIcon(NAV_ICON);
   S.nav.follow = true;
   updateDestSave();
+  // 導航畫面：地圖最大化，只留預計抵達時間與剩餘距離（加上語音、結束兩個小按鈕）
+  document.body.classList.add('navmax');
+  $('navMini').hidden = false;
+  $('miniEta').textContent = '—';
+  $('miniDist').textContent = fmtDist(S.active.raw.distance);
   if (sim) {
     S.nav.sim.start();
     const p0 = S.active.index.coords[0];
@@ -995,7 +1005,7 @@ document.addEventListener('visibilitychange', () => {
   const away = S.nav.hiddenAt ? (Date.now() - S.nav.hiddenAt) / 1000 : 0;
   S.nav.hiddenAt = null;
   if (away > 20) {
-    speak('已回到導航，正在更新路況');
+    speak('已回到導航，正在更新路況', { extra: true });
     toast(`離開了 ${Math.round(away / 60) || 1} 分鐘，這段時間沒有語音預警`, 5000);
   }
   trafficTick();
@@ -1022,6 +1032,8 @@ function stopNav({ keepSpeech = false } = {}) {
   $('tunnel').hidden = true;
   $('camBadge').hidden = true;
   $('top').querySelectorAll('.row').forEach((el) => (el.hidden = false));
+  document.body.classList.remove('navmax');
+  $('navMini').hidden = true;
   drawRoutes(true);
   updateButtons();
   updateDestSave();
@@ -1056,9 +1068,12 @@ drawCompass();
 $('navBtn').onclick = () => startNav(false);
 $('simBtn').onclick = () => startNav(true);
 $('stopBtn').onclick = () => stopNav();
+$('miniStop').onclick = () => stopNav();
+$('miniMute').onclick = () => $('muteBtn').click();
 $('muteBtn').onclick = () => {
   S.muted = !S.muted;
   $('muteBtn').textContent = S.muted ? '🔇 語音關' : '🔊 語音開';
+  $('miniMute').textContent = S.muted ? '🔇' : '🔊';
   if (S.muted) speechSynthesis?.cancel();
 };
 
@@ -1154,6 +1169,8 @@ function onPosition(p, speedKmh) {
   $('remDist').textContent = fmtDist(remDist);
   $('remTime').textContent = fmtDur(remTime);
   $('eta').textContent = fmtClock(new Date(clock() + remTime * 1000));
+  $('miniEta').textContent = $('eta').textContent;
+  $('miniDist').textContent = fmtDist(remDist);
   $('curSpeed').textContent = Number.isFinite(speedKmh) ? `${Math.round(speedKmh)}` : '—';
   n.speed = speedKmh;
 
@@ -1247,7 +1264,8 @@ function checkCameras() {
   const rule = overSpeedRule(highwayAt(n.along));
   const over = isOver(watchSpeed, limit);
   const warn = isOver(watchSpeed, (limit || 0) + rule.margin); // 市區超過 5 公里以上才出聲
-  if (warn && now - (n.overAt || 0) > rule.repeatMs) {
+  // 市區：超速只把提示框變紅，不嗶聲、不講話（使用者要求市區只講轉彎與測速）
+  if (warn && highwayAt(n.along) && now - (n.overAt || 0) > rule.repeatMs) {
     n.overAt = now;
     beep(2);
     speak(zone ? `平均車速超過限速${limit}，請減速` : `超速，限速${limit}`, { urgent: true });
@@ -1296,7 +1314,7 @@ function checkTunnels() {
       if (t.start - n.along <= th && !n.tunnelAnnounced.has(key)) {
         CONFIG.tunnelAdviceMeters.filter((x) => x >= th).forEach((x) => n.tunnelAnnounced.add(`${t.id}@${x}`));
         const lanesTxt = rep.lanes.map((l) => `${l.label}${l.speed}`).join('，');
-        speak(`前方${fmtDist(t.start - n.along)}進入${t.name}。${lanesTxt ? '車道車速：' + lanesTxt + '公里。' : ''}${rep.recommend ? rep.advice.split('（')[0] + '，請在進隧道前完成變換車道。' : ''}`);
+        speak(`前方${fmtDist(t.start - n.along)}進入${t.name}。${lanesTxt ? '車道車速：' + lanesTxt + '公里。' : ''}${rep.recommend ? rep.advice.split('（')[0] + '，請在進隧道前完成變換車道。' : ''}`, { extra: true });
         break;
       }
     }
@@ -1336,7 +1354,7 @@ function checkNotices() {
     const what = x.src === 'sign' ? '前方看板' : x.type === 'closure' ? '前方封閉/管制公告' : '前方施工公告';
     toast(`⚠ ${what}（${fmtDist(ahead)}）：${x.text}`, 9000);
     // 市區的施工公告很多：只跳文字；封閉/管制或高速公路上才用語音
-    if (x.type === 'closure' || highwayAt(x.along)) speak(`${what}：${x.text.replace(/[A-Za-z0-9+.~\-]+K/g, '')}`, { key: 'notice', minGapMs: 60000 });
+    if (x.type === 'closure' || highwayAt(x.along)) speak(`${what}：${x.text.replace(/[A-Za-z0-9+.~\-]+K/g, '')}`, { key: 'notice', minGapMs: 60000, extra: true });
   }
 }
 
@@ -1432,14 +1450,14 @@ function showJamAlert(z, ws, div) {
       S.nav.along = pr.along;
       S.nav.seg = pr.seg;
       S.nav.sim?.jumpTo(pr.along);
-      speak('已改走替代路線');
+      speak('已改走替代路線', { extra: true });
       refreshWeather();
     };
-    speak(`注意，前方${what}，約${fmtDur(ws.etaZone)}後到達。有替代路線可節省${fmtDur(div.saving)}，請在${fmtDist(Math.max(0, dd))}內改道。`, { urgent: true });
+    speak(`注意，前方${what}，約${fmtDur(ws.etaZone)}後到達。有替代路線可節省${fmtDur(div.saving)}，請在${fmtDist(Math.max(0, dd))}內改道。`, { urgent: true, extra: true });
   } else {
     parts.push('目前沒有更快且不經巷弄的替代路線，建議維持原路線並注意前方車流。');
     $('altAccept').hidden = true;
-    speak(`注意，前方${what}，約${fmtDur(ws.etaZone)}後到達，目前沒有更快的替代路線。`, { urgent: true });
+    speak(`注意，前方${what}，約${fmtDur(ws.etaZone)}後到達，目前沒有更快的替代路線。`, { urgent: true, extra: true });
   }
   $('alertBody').innerHTML = parts.join('<br>');
   box.hidden = false;
@@ -1459,7 +1477,7 @@ function nearestCCTV(p) {
 async function reroute(p, why) {
   const n = S.nav;
   n.rerouting = true;
-  speak(why, { key: 'reroute', minGapMs: 90000 }); // 大樓間 GPS 飄移容易一直重算：1 分半內只講一次
+  speak(why, { key: 'reroute', minGapMs: 90000, extra: true }); // 大樓間 GPS 飄移容易一直重算：1 分半內只講一次
   try {
     const { best } = await planRoutes(p, S.dest, S.ctx, deps);
     if (best && S.nav) activate(decorate(best));

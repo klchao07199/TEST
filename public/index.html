@@ -44,6 +44,13 @@
           <div><b id="curSpeed">—</b><small>目前車速</small></div>
         </div>
     </div>
+    <!-- 導航中（地圖最大化）：只留預計抵達時間與剩餘距離 -->
+    <div id="navMini" hidden>
+      <div class="mi"><b id="miniEta">—</b><small>預計抵達</small></div>
+      <div class="mi"><b id="miniDist">—</b><small>剩餘距離</small></div>
+      <button id="miniMute" class="btn" title="語音開關">🔊</button>
+      <button id="miniStop" class="btn danger">結束</button>
+    </div>
     <div id="chips">
       <span class="chip" id="srcChip">路況：檢查中…</span>
       <span class="chip" id="camChip">測速：—</span>
