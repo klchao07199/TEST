@@ -265,3 +265,5 @@ body.navmax #recenterBtn { bottom: calc(16px + env(safe-area-inset-bottom)); }
 #stopCancel { width: 100%; margin-top: 6px; }
 .stop-icon b { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: #7c3aed; color: #fff;
   border: 2px solid #fff; font-size: 15px; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+
+#appVer { font-size: 12px; text-align: right; opacity: .6; margin-top: 2px; }

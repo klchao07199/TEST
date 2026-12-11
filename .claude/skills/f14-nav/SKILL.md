@@ -41,7 +41,7 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
 - `public/js/services/planner.js`：候選路線（OSRM 替代路線、走廊、巷弄繞行、高乘載替代道路、繞塞車）與排序。
 - `public/js/services/api.js`：外部服務與快取（隧道資料存在 Cache Storage `f14-data-osm` 7 天）。
 - `public/js/core/*.js`：純函式（地址拆解 `address.js`、測速 `camera.js`/`speedcams.js`、語音規則 `voice.js`、路況 `traffic.js`、預測 `predict.js`…），都有單元測試。
-- `public/sw.js`：**每次改前端都要把 `VERSION`（f14-vNN）加 1**，新檔案加進 `SHELL`；名稱以 `f14-data` 開頭的快取不會被清掉。
+- `public/sw.js`：**每次改前端都要把 `VERSION`（f14-vNN）加 1，`public/js/config.js` 的 `APP_VERSION` 也要一起改成一樣**（測試會檢查）。App 每次打開／切回都會查 sw.js 版本，不同就自動重新載入（導航中等結束），畫面底下顯示版本號。，新檔案加進 `SHELL`；名稱以 `f14-data` 開頭的快取不會被清掉。
 
 ## 四、雲端容器裡的測試方法
 

@@ -724,3 +724,10 @@ test('國道優先：國道里程只多一點點，不值得多花時間', async
   const city = mk(1920, 11400, 28700), ring = mk(2100, 33700, 36000); // 北屯→彰化：平面少 15 km、多 3 分鐘 → 換
   assert.equal(pickHighwayPreferred([city, ring]), ring);
 });
+
+test('版本號：App 與 sw.js 一致（自動更新靠這個比對）', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { APP_VERSION } = await import('../public/js/config.js');
+  const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.equal(sw.match(/VERSION\s*=\s*'([^']+)'/)[1], APP_VERSION);
+});

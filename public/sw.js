@@ -1,6 +1,6 @@
 // F14 App 外殼快取：程式檔案存在手機上，開啟更快、網路不穩時也能打開。
 // 路況、路線、天氣等即時資料一律走網路，不快取。
-const VERSION = 'f14-v43';
+const VERSION = 'f14-v44';
 // 以 sw.js 所在位置為根（網站放在子目錄也能用，例如 GitHub Pages 的 /TEST/）
 const BASE = new URL('./', self.location).pathname;
 const SHELL = [
@@ -53,7 +53,7 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith(BASE + 'api/') || url.pathname.startsWith(BASE + 'raw/')) return;
+  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith(BASE + 'api/') || url.pathname.startsWith(BASE + 'raw/') || url.pathname === BASE + 'sw.js') return; // 查版本（sw.js）直接走網路，不存快取
   // 先用網路（拿到最新版），網路失敗才用手機上的快取
   e.respondWith(
     fetch(e.request)

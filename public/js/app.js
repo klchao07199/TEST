@@ -3,7 +3,7 @@
 import { speedSegments, SPEED_COLORS, StopTracker } from './core/traffic.js';
 import { destFromSpeech } from './core/address.js';
 import { isHighwayStep, isSilentStep, turnThresholds, cameraDistances, overSpeedRule } from './core/voice.js';
-import { CONFIG } from './config.js';
+import { CONFIG, APP_VERSION } from './config.js';
 import { weatherSpeech, specialWeather } from './core/weather-codes.js';
 import { pickHighwayPreferred, hwPointsFromData } from './core/highway.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
@@ -1273,6 +1273,7 @@ function stopNav({ keepSpeech = false } = {}) {
   $('top').querySelectorAll('.row').forEach((el) => (el.hidden = false));
   document.body.classList.remove('navmax');
   $('navMini').hidden = true;
+  if (updatePending) setTimeout(checkUpdate, 3000); // 導航中有新版：結束後更新
   $('stopPick').hidden = true;
   S.stops = [];
   drawStopMarkers();
@@ -1774,7 +1775,34 @@ function renderAhead() {
 
 // ---------------------------------------------------------------- 啟動
 // App 外殼快取（加入主畫面後開啟更快）
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// ---------------------------------------------------------------- 自動更新
+// iPhone 主畫面的 App 切到背景再回來，常常只是叫回舊畫面、不會重新載入。
+// 所以每次打開／切回 App 都去網站查版本，有新版而且沒在導航就自動重新載入；導航中就等結束再更新。
+const swReg = 'serviceWorker' in navigator ? navigator.serviceWorker.register('sw.js').catch(() => null) : Promise.resolve(null);
+let updatePending = false;
+async function checkUpdate() {
+  try {
+    const txt = await (await fetch(`sw.js?t=${Date.now()}`, { cache: 'no-store' })).text();
+    const live = (txt.match(/VERSION\s*=\s*'([^']+)'/) || [])[1];
+    if (!live || live === APP_VERSION) return;
+    updatePending = true;
+    if (S.nav) return; // 導航中不打斷，結束後再更新
+    // 防止一直重新載入：同一個新版本 2 分鐘內只自動重新載入一次
+    const tried = JSON.parse(sessionStorage.getItem('f14-reload') || '{}');
+    if (tried.v === live && Date.now() - tried.t < 120_000) return;
+    sessionStorage.setItem('f14-reload', JSON.stringify({ v: live, t: Date.now() }));
+    const reg = await swReg;
+    await reg?.update().catch(() => {});
+    location.reload();
+  } catch {
+    /* 沒網路：下次再查 */
+  }
+}
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkUpdate());
+window.addEventListener('pageshow', (e) => e.persisted && checkUpdate());
+setInterval(checkUpdate, 10 * 60_000);
+checkUpdate();
+$('appVer').textContent = `版本 ${APP_VERSION}`;
 
 // iPhone Safari 尚未加入主畫面時，提示安裝方式
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
