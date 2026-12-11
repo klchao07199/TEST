@@ -4,7 +4,7 @@ import { CONFIG } from './config.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
 import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.js';
 import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tunnelLaneReport, tunnelCameras } from './core/tunnel.js';
-import { matchCameras, cameraAlerts, cameraMessage } from './core/camera.js';
+import { matchCameras, cameraAlerts, cameraMessage, cameraKind, alertDistances, isOver, updateAverageZone } from './core/camera.js';
 import { instruction, fmtDist, fmtDur, fmtClock } from './core/instructions.js';
 import { routeSummary } from './core/roads.js';
 import { hhmm } from './core/hov.js';
@@ -92,7 +92,36 @@ function speak(text, { key, minGapMs = 0, urgent = false } = {}) {
 }
 
 /** iPhone 規定：語音必須在使用者按按鈕的當下先啟動過一次，之後才能自動播報 */
+// 提示音（超速警告用）：iPhone 也要在按按鈕當下先建立
+let audioCtx = null;
+function beep(times = 2) {
+  if (S.muted || !audioCtx) return;
+  try {
+    audioCtx.resume?.();
+    for (let i = 0; i < times; i++) {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'square';
+      o.frequency.value = 1400;
+      g.gain.value = 0.15;
+      o.connect(g).connect(audioCtx.destination);
+      const t = audioCtx.currentTime + i * 0.22;
+      o.start(t);
+      o.stop(t + 0.12);
+    }
+  } catch {
+    /* 不支援就只用語音 */
+  }
+}
+
 function unlockSpeech() {
+  if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+    try {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    } catch {
+      audioCtx = null;
+    }
+  }
   if (speech.unlocked || !('speechSynthesis' in window)) return;
   const u = new SpeechSynthesisUtterance(' ');
   u.volume = 0;
@@ -314,6 +343,10 @@ function setDest(p, name) {
   renderVias();
   S.destName = name;
   $('dest').value = name;
+  // 目的地名稱顯示在目的地天氣下面
+  const dn = $('wxDest').querySelector('.dname');
+  dn.textContent = `📍 ${name}`;
+  dn.hidden = !name;
   if (destMarker) destMarker.remove();
   // 小視窗打開時自動移動地圖，不要被上方欄位、下方路線面板擋住
   destMarker = L.marker(ll(p))
@@ -557,7 +590,7 @@ async function loadRouteFeatures(bbox) {
   S.osm = osm;
   S.govCams = gov;
   const n = gov.length + osm.cameras.length;
-  $('camChip').textContent = `測速：${gov.length ? `政府資料 ${gov.length}` : ''}${gov.length && osm.cameras.length ? ' + ' : ''}${osm.cameras.length ? `OSM ${osm.cameras.length}` : ''}${n ? ' 筆' : '無資料'}`;
+  $('camChip').textContent = `測速：${gov.length ? `警政署 ${gov.length}` : ''}${gov.length && osm.cameras.length ? ' + ' : ''}${osm.cameras.length ? `OSM ${osm.cameras.length}` : ''}${n ? ' 筆' : '無資料'}`;
 }
 
 function decorate(r) {
@@ -931,6 +964,7 @@ function onPosition(p, speedKmh) {
   $('remTime').textContent = fmtDur(remTime);
   $('eta').textContent = fmtClock(new Date(clock() + remTime * 1000));
   $('curSpeed').textContent = Number.isFinite(speedKmh) ? `${Math.round(speedKmh)}` : '—';
+  n.speed = speedKmh;
 
   // 抵達判斷（任一成立 → 播報後自動結束導航）：
   //   1. 沿路線剩不到 30 m，或離目的地／路線終點直線 40 m 內
@@ -984,16 +1018,49 @@ setInterval(() => api.postTrace(S.recorder.drain()), 60_000);
 addEventListener('pagehide', () => api.postTrace(S.recorder.drain()));
 
 // ---------------------------------------------------------------- 測速照相
+/**
+ * 測速照相（參考南極星）：
+ *   ・種類：固定測速／測速兼闖紅燈／區間測速
+ *   ・提醒距離：限速 80 以上 1 公里、500 公尺；一般道路 500、200 公尺
+ *   ・接近時超速：嗶嗶聲＋語音「超速」，提示框變紅，每 6 秒提醒一次直到降速
+ *   ・區間測速：進入後顯示平均車速與剩餘距離，平均超速就提醒
+ */
 function checkCameras() {
   const n = S.nav;
   const r = S.active;
-  const alerts = cameraAlerts(r.cameras || [], n.along, n.camAnnounced, [1000, 300]);
-  for (const a of alerts) speak(cameraMessage(a.camera, a.distance));
-  const near = (r.cameras || []).find((c) => c.along >= n.along && c.along - n.along <= 1000);
+  const cams = r.cameras || [];
+  const now = clock();
+  for (const a of cameraAlerts(cams, n.along, n.camAnnounced)) speak(cameraMessage(a.camera, a.distance));
+
+  // 區間測速
+  n.avgZone ||= {};
+  const az = updateAverageZone(n.avgZone, cams, n.along, now);
+  if (az.event === 'enter') speak(`進入區間測速${az.zone.limit ? `，限速${az.zone.limit}` : ''}，請保持平均車速`, { urgent: true });
+  if (az.event === 'exit') speak('區間測速結束');
+
+  const near = cams.find((c) => c.along >= n.along && c.along - n.along <= Math.max(...alertDistances(c)));
+  const zone = az.zone;
+  const limit = zone ? zone.limit : near?.limit;
+  // 區間內看平均車速；接近單點測速看目前車速（200 m 內，或快速道路 500 m 內）
+  const watchSpeed = zone ? zone.avg ?? n.speed : near && near.along - n.along <= Math.min(...alertDistances(near)) * 1.5 ? n.speed : null;
+  const over = isOver(watchSpeed, limit);
+  if (over && now - (n.overAt || 0) > 6000) {
+    n.overAt = now;
+    beep(2);
+    speak(zone ? `平均車速超過限速${limit}，請減速` : `超速，限速${limit}`, { urgent: true });
+  }
+
   const badge = $('camBadge');
-  if (near) {
+  badge.classList.toggle('over', over);
+  if (zone) {
     badge.hidden = false;
-    badge.textContent = `📷 ${fmtDist(near.along - n.along)}${near.limit ? `　限速 ${near.limit}` : ''}`;
+    const avg = zone.avg === null ? '計算中' : `${Math.round(zone.avg)}`;
+    badge.innerHTML = `<span class="lim">${limit || '?'}</span><span class="ci"><b>區間測速</b><span>平均 ${avg}${zone.avg === null ? '' : ' km/h'}${zone.known ? `・剩 ${fmtDist(Math.max(0, zone.remaining))}` : ''}</span></span>`;
+  } else if (near) {
+    const d = near.along - n.along;
+    const max = Math.max(...alertDistances(near));
+    badge.hidden = false;
+    badge.innerHTML = `<span class="lim">${near.limit || '?'}</span><span class="ci"><b>${near.red ? '📷🚦' : '📷'} ${cameraKind(near)}</b><span>${fmtDist(d)}</span><i class="bar" style="width:${Math.max(0, Math.min(100, (d / max) * 100))}%"></i></span>`;
   } else badge.hidden = true;
 }
 

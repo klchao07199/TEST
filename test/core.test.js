@@ -127,7 +127,7 @@ test('隧道：只取同方向那一孔，並建議較快車道', () => {
   assert.equal(tunnelLaneReport(t[0], matchVDsToRoute(idx, [close])).recommend, null);
 });
 
-test('測速照相：方向解析、比對、1 km / 300 m 各播報一次', () => {
+test('測速照相：方向解析、比對、1 km / 500 m 各播報一次', () => {
   assert.equal(parseCameraDirection('南向北'), 0);
   assert.equal(parseCameraDirection('北上'), 0);
   assert.equal(parseCameraDirection('南下'), 180);
@@ -144,9 +144,9 @@ test('測速照相：方向解析、比對、1 km / 300 m 各播報一次', () =
   assert.equal(cameraAlerts(cams, 3500, ann).length, 0);
   assert.equal(cameraAlerts(cams, 4100, ann).length, 1);
   assert.equal(cameraAlerts(cams, 4200, ann).length, 0);
-  const a = cameraAlerts(cams, 4750, ann);
-  assert.equal(a[0].threshold, 300);
-  assert.equal(cameraMessage(cams[0], 250), '前方 250 公尺 測速照相，速限 100');
+  const a = cameraAlerts(cams, 4600, ann); // 限速 100（快速道路）：1 公里、500 公尺各一次
+  assert.equal(a[0].threshold, 500);
+  assert.equal(cameraMessage(cams[0], 250), '前方 250 公尺 測速照相，限速 100');
 });
 
 test('預測：近段即時、中段趨勢、遠段混合歷史', () => {
@@ -478,4 +478,35 @@ test('道路代號：省道念台3線、縣道念縣129線', async () => {
   assert.equal(roadName({ name: '豐勢路二段', ref: '3' }), '豐勢路二段（台3線）');
   assert.equal(roadName({ name: '蔣渭水高速公路', ref: '5' }), '蔣渭水高速公路（國5）');
   assert.equal(roadName({ name: '', ref: '129' }), '縣129線');
+});
+
+test('測速（參考南極星）：警政署資料、種類、提醒距離、超速、區間測速平均車速', async () => {
+  const { parseCSV, normalizeCameraRecords } = await import('../public/js/core/speedcams.js');
+  const { alertDistances, cameraKind, isOver, updateAverageZone, parseCameraDirection: pd } = await import('../public/js/core/camera.js');
+  const csv = `CityName,RegionName,Address,DeptNm,BranchNm,Longitude,Latitude,direct,limit
+設置縣市,設置市區鄉鎮,設置地址,管轄警局,管轄分局,經度,緯度,拍攝方向,速限
+基隆市,七堵區,台62線快速道路1.7K至0.7K(瑪陵隧道東往西)區間測速,基隆市警察局,七堵分局,121.7,25.1,東往西,70
+澎湖縣,馬公市,馬公市中華路與六合路岔路口(兼闖紅燈),澎湖縣警察局,馬公分局,119.5,23.5,西南向東北,50
+新北市,新店區,台9線19K至23.1K（雙向）,新北市警察局,新店分局,121.5,24.9,東西雙向(區間測速),40`;
+  const c = normalizeCameraRecords(parseCSV(csv));
+  assert.equal(c.length, 3);
+  assert.deepEqual([c[0].kind, c[0].length, c[0].limit, c[0].dir], ['average', 1000, 70, 270]);
+  assert.deepEqual([c[1].kind, c[1].red, c[1].dir], ['fixed', true, 45]);
+  assert.deepEqual([c[2].kind, c[2].length, c[2].dir], ['average', 4100, null]);
+  assert.equal(cameraKind(c[1]), '測速兼闖紅燈');
+  assert.deepEqual(alertDistances({ limit: 100 }), [1000, 500]);
+  assert.deepEqual(alertDistances({ limit: 50 }), [500, 200]);
+  assert.equal(pd('東西向'), null);
+  assert.equal(isOver(62, 60), true);
+  assert.equal(isOver(60, 60), false);
+  // 區間測速：1 公里、限速 70；通過起點後 30 秒走了 700 m → 平均 84 km/h
+  const st = {};
+  const cams = [{ kind: 'average', along: 1000, limit: 70, length: 1000 }];
+  assert.equal(updateAverageZone(st, cams, 900, 0).zone, null);
+  assert.equal(updateAverageZone(st, cams, 1010, 0).event, 'enter');
+  const mid = updateAverageZone(st, cams, 1710, 30_000).zone;
+  assert.ok(Math.abs(mid.avg - 84) < 1.5, `avg ${mid.avg}`);
+  assert.equal(Math.round(mid.remaining), 290);
+  assert.equal(updateAverageZone(st, cams, 2010, 45_000).event, 'exit');
+  assert.equal(updateAverageZone(st, cams, 2050, 46_000).zone, null, '同一區間不重複進入');
 });

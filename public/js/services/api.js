@@ -1,4 +1,5 @@
 // 外部服務：路徑規劃、地點搜尋、天氣、OSM 隧道/測速照相、TDX 即時車流（經後端）
+import { parseCSV, normalizeCameraRecords } from '../core/speedcams.js';
 import { CONFIG } from '../config.js';
 import { describeWeather } from '../core/weather-codes.js';
 import { overpassQuery, parseOverpass } from '../core/osm.js';
@@ -288,9 +289,23 @@ export function postTrace(samples) {
   fetch('api/trace', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(samples), keepalive: true }).catch(() => {});
 }
 
+let moiCams = null;
+/** 警政署測速點（Cloudflare 版：經 /raw/moi 轉送 CSV，在手機上解析；一次下載全台約 1900 筆） */
+async function moiCameras() {
+  if (moiCams) return moiCams;
+  const r = await fetch('raw/moi/download', { cache: 'default' });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  moiCams = normalizeCameraRecords(parseCSV(await r.text()));
+  return moiCams;
+}
+
 export async function fetchGovCameras(bbox) {
   try {
-    if ((await isEdge()) || (await isStatic())) return []; // 測速改用 OpenStreetMap 資料
+    if (await isStatic()) return [];
+    if (await isEdge()) {
+      const [w, s, e, n] = bbox;
+      return (await moiCameras()).filter((c) => c.lon >= w && c.lon <= e && c.lat >= s && c.lat <= n);
+    }
     const j = await getJSON(`api/cameras?bbox=${bboxParam(bbox)}`, { timeout: 10000 });
     return j.cameras || [];
   } catch {

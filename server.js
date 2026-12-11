@@ -9,7 +9,8 @@ import { readFile, stat, writeFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inBBox } from './public/js/core/normalize.js';
-import { loadCameraFiles } from './lib/cameras.js';
+import { loadCameraFiles, parseCSV, normalizeCameraRecords } from './lib/cameras.js';
+import { MOI_CAMERA_CSV } from './public/js/core/speedcams.js';
 import { createSource } from './lib/sources.js';
 import { HistoryStore, linkAvg } from './lib/history.js';
 import { overpassQuery, parseOverpass } from './public/js/core/osm.js';
@@ -59,6 +60,11 @@ let cameras = [];
 async function reloadCameras() {
   try {
     cameras = await loadCameraFiles(DATA_DIR);
+    // 沒有放本機檔案 → 直接下載警政署開放資料
+    if (!cameras.length) {
+      const r = await fetch(MOI_CAMERA_CSV, { signal: AbortSignal.timeout(60_000) });
+      if (r.ok) cameras = normalizeCameraRecords(parseCSV(await r.text()));
+    }
   } catch (e) {
     console.warn('測速資料讀取失敗：', e.message);
   }

@@ -70,8 +70,18 @@ select { padding: 10px; border-radius: 10px; background: #1e293b; color: var(--t
 .lane .spd { font-weight: 800; font-size: 15px; }
 .tunnel-advice { margin-top: 6px; font-size: 13px; color: #bbf7d0; }
 
-#camBadge { position: fixed; z-index: 1060; left: 10px; bottom: 240px; padding: 10px 14px; border-radius: 50px; font-weight: 800;
-  background: #fff; color: #111; border: 5px solid var(--red); box-shadow: 0 4px 16px rgba(0,0,0,.4); }
+/* 測速提示（參考南極星）：左邊是速限標誌，右邊是種類與倒數距離；超速時變紅閃爍 */
+#camBadge { position: fixed; z-index: 1060; left: 10px; bottom: calc(96px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 10px;
+  padding: 8px 14px 8px 8px; border-radius: 16px; background: #0f172aee; color: #fff; border: 2px solid #334155; box-shadow: 0 4px 16px rgba(0,0,0,.5);
+  max-width: calc(100% - 20px); }
+#camBadge .lim { flex: none; width: 52px; height: 52px; border-radius: 50%; background: #fff; color: #111; border: 6px solid var(--red);
+  display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 20px; box-sizing: border-box; }
+#camBadge .ci { display: flex; flex-direction: column; gap: 2px; min-width: 120px; position: relative; }
+#camBadge .ci b { font-size: 16px; }
+#camBadge .ci span { font-size: 20px; font-weight: 800; }
+#camBadge .bar { display: block; height: 4px; border-radius: 2px; background: var(--yellow); margin-top: 2px; transition: width .5s linear; }
+#camBadge.over { background: #b91c1c; border-color: #fff; animation: overBlink .6s steps(2) infinite; }
+@keyframes overBlink { 50% { background: #7f1d1d; } }
 
 #sheet { position: fixed; z-index: 1000; left: 0; right: 0; bottom: 0; max-height: 38vh; overflow: auto;
   padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); }
@@ -180,7 +190,9 @@ body.picking #compass { display: none; }
   .tag { font-size: 13px; }
   .hovopt { font-size: 15px; }
   #top input, #top .btn { font-size: 17px; }
-  #camBadge { font-size: 18px; }
+  #camBadge .lim { width: 60px; height: 60px; font-size: 24px; }
+  #camBadge .ci b { font-size: 18px; }
+  #camBadge .ci span { font-size: 24px; }
   #tunnel { font-size: 16px; width: min(340px, calc(100% - 20px)); }
   #alert { font-size: 17px; }
   #toast { font-size: 16px; }
@@ -194,3 +206,6 @@ body.picking #compass { display: none; }
 #navStats b { white-space: nowrap; }
 #nextText { min-width: 0; }
 #toast { pointer-events: none; }
+.wx .dname { display: block; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 16px; font-weight: 700; color: #e2e8f0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wx .dname + .arr { border-top: none; margin-top: 0; padding-top: 2px; }

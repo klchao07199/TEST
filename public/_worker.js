@@ -29,6 +29,13 @@ const RAW = {
     ],
   },
   thbcctv: { base: 'https://cctv-maintain.thb.gov.tw/', files: ['opendataCCTVs.xml'] },
+  // 警政署「測速執法設置點」CSV（一天更新一次就夠）
+  moi: {
+    base: 'https://opdadm.moi.gov.tw/api/v1/no-auth/resource/api/dataset/EA5E6FCD-B82D-43B7-A5CF-E9893253187E/resource/63C8A4CE-6A7D-49F8-8D3F-CE4F791941C6/',
+    files: ['download'],
+    ttl: 86400,
+    type: 'text/csv; charset=utf-8',
+  },
 };
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
 const OSM_TTL = 7 * 86400_000;
@@ -39,10 +46,10 @@ const json = (obj, status = 200) =>
 async function raw(src, path) {
   const s = RAW[src];
   if (!s || !s.files.includes(path)) return json({ error: 'not found' }, 404);
-  const ttl = /Live|VCMS|News/.test(path) ? 60 : 3600;
+  const ttl = s.ttl || (/Live|VCMS|News/.test(path) ? 60 : 3600);
   const r = await fetch(s.base + path, { headers: { 'user-agent': 'f14-navigation' }, cf: { cacheTtl: ttl, cacheEverything: true } });
   if (!r.ok) return json({ error: `上游回應 ${r.status}` }, 502);
-  return new Response(r.body, { headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': `public, max-age=${Math.min(ttl, 60)}` } });
+  return new Response(r.body, { headers: { 'content-type': s.type || 'application/xml; charset=utf-8', 'cache-control': `public, max-age=${Math.min(ttl, s.ttl ? 3600 : 60)}` } });
 }
 
 async function osm(url, env) {
@@ -76,7 +83,7 @@ export default {
     try {
       if (p === '/api/status') return json({ edge: true, source: '高速公路局 + 公路局', live: true, cameras: 0 });
       if (p === '/api/osm') return await osm(url, env);
-      const m = /^\/raw\/(fw|thb|thbcctv)\/(.+)$/.exec(p);
+      const m = /^\/raw\/(fw|thb|thbcctv|moi)\/(.+)$/.exec(p);
       if (m) return await raw(m[1], m[2]);
       if (p.startsWith('/api/')) return json({ error: 'Cloudflare 版不提供此功能' }, 404);
       return env.ASSETS.fetch(req);
