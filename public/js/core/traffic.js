@@ -342,8 +342,8 @@ export function matchETagSegments(index, segs, maxDist = 80) {
   return out.sort((x, y) => x.startAlong - y.startAlong);
 }
 
-/** 車速顏色（使用者指定）：未滿 20 紫色、20～59 橘色、60 以上綠色 */
-export const SPEED_COLORS = { stop: '#a855f7', slow: '#f97316', free: '#22c55e' };
+/** 車速顏色（使用者指定）：未滿 20 咖啡色、20～59 橘色、60 以上綠色 */
+export const SPEED_COLORS = { stop: '#8b4513', slow: '#f97316', free: '#22c55e' };
 export function speedClass(kmh) {
   if (!Number.isFinite(kmh)) return null;
   return kmh < 20 ? 'stop' : kmh < 60 ? 'slow' : 'free';
