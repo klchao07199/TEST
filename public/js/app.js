@@ -5,6 +5,7 @@ import { destFromSpeech } from './core/address.js';
 import { isHighwayStep, isSilentStep, turnThresholds, cameraDistances, overSpeedRule } from './core/voice.js';
 import { CONFIG } from './config.js';
 import { weatherSpeech } from './core/weather-codes.js';
+import { pickHighwayPreferred } from './core/highway.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
 import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.js';
 import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tunnelLaneReport, tunnelCameras } from './core/tunnel.js';
@@ -34,7 +35,7 @@ const S = {
   routes: [],
   active: null,
   live: false, // 是否取得國道即時資料（否則使用模擬路況）
-  ctx: { vds: [], etag: [], incidents: [], notices: [], hov3: localStorage.getItem('f14-hov3') === '1', history: new SpeedHistory(), stops: new StopTracker(), trace: new Map(), now: Date.now() },
+  ctx: { vds: [], etag: [], incidents: [], notices: [], hov3: localStorage.getItem('f14-hov3') === '1', preferHighway: localStorage.getItem('f14-hwpref') === '1', history: new SpeedHistory(), stops: new StopTracker(), trace: new Map(), now: Date.now() },
   recorder: new TraceRecorder(), // 個人行車紀錄
   cctv: [],
   osm: { tunnels: [], cameras: [] },
@@ -935,12 +936,15 @@ function lateTraffic(planId) {
   if (S.planId !== planId || S.nav) return;
   S.routes.forEach((r) => evaluate(r, S.ctx));
   const usable = S.routes.filter((r) => r.alley.valid && !r.hovBlocked);
-  const best = usable.sort((a, b) => routeScore(a) - routeScore(b))[0];
+  S.routes.forEach((r) => (r.hwPreferred = false));
+  const hw = S.ctx.preferHighway ? pickHighwayPreferred(usable, routeScore) : null;
+  if (hw) hw.hwPreferred = true;
+  const best = hw || usable.sort((a, b) => routeScore(a) - routeScore(b))[0];
   const before = S.active;
-  if (best && before && best !== before && routeScore(best) < routeScore(before) - 60) {
+  if (best && before && best !== before && (hw || routeScore(best) < routeScore(before) - 60)) {
     S.active = best;
     S.routes = [best, ...S.routes.filter((r) => r !== best)];
-    toast('即時路況已更新，改選比較快的路線', 5000);
+    toast(hw ? '即時路況已更新，重新選了走國道最多的路線' : '即時路況已更新，改選比較快的路線', 5000);
   }
   drawRoutes();
   renderRoutes();
@@ -1018,6 +1022,15 @@ $('musicResume').onchange = () => {
   toast(musicResume ? '語音播報時會暫停音樂，說完自動恢復' : '語音改用系統預設方式播放（如果開啟時語音沒聲音，請保持關閉）', 5000);
 };
 
+// 國道／快速道路優先（記在手機上）：改了就重新規劃
+$('hwPref').checked = S.ctx.preferHighway;
+$('hwPref').onchange = () => {
+  S.ctx.preferHighway = $('hwPref').checked;
+  localStorage.setItem('f14-hwpref', S.ctx.preferHighway ? '1' : '0');
+  toast(S.ctx.preferHighway ? '國道／快速道路優先：只要不比最快路線慢太多（30% 內、最多 15 分鐘），就選走國道最多的' : '改回最快抵達優先', 6000);
+  if (S.dest && !S.nav && S.routes.length) plan();
+};
+
 // 車上 3 人以上：可以走高乘載管制路段（記在手機上）
 $('hov3').checked = S.ctx.hov3;
 $('hov3').onchange = () => {
@@ -1066,9 +1079,10 @@ function renderRoutes() {
       else if (h.active) tags.push(`<span class="tag">${esc(h.rule.short)}管制中（你車上 3 人以上，可通行）</span>`);
     }
     if (r.hovBypass) tags.push('<span class="tag green">避開高乘載管制</span>');
+    if (r.hwMeters >= 1000) tags.push(`<span class="tag${r.hwPreferred ? ' green' : ''}">國道／快速道路 ${(r.hwMeters / 1000).toFixed(r.hwMeters < 10000 ? 1 : 0)} 公里</span>`);
     if (r.hovNotice) tags.push('<span class="tag orange">看板/公告提到高乘載，請留意</span>');
     const roads = routeSummary(r.raw);
-    div.innerHTML = `<span class="t">${fmtDur(r.trafficDuration)}</span>　${fmtDist(r.raw.distance)}${i === 0 && r.alley.valid ? (r.trafficDuration <= minT + 1 ? '　★最快' : '　★推薦（避開塞車）') : ''}${r === S.active ? '　✔ 已選' : ''}${roads ? `<div class="roads">${esc(roads)}</div>` : ''}<div class="tags">${tags.join('')}</div>`;
+    div.innerHTML = `<span class="t">${fmtDur(r.trafficDuration)}</span>　${fmtDist(r.raw.distance)}${i === 0 && r.alley.valid ? (r.hwPreferred ? `　★國道優先${r.trafficDuration > minT + 59 ? `（多 ${fmtDur(r.trafficDuration - minT)}）` : ''}` : r.trafficDuration <= minT + 1 ? '　★最快' : '　★推薦（避開塞車）') : ''}${r === S.active ? '　✔ 已選' : ''}${roads ? `<div class="roads">${esc(roads)}</div>` : ''}<div class="tags">${tags.join('')}</div>`;
     div.onclick = () => {
       if (!r.alley.valid) return toast('此路線經過巷弄，依設定不採用');
       if (r.hovBlocked && S.routes.some((x) => x.alley.valid && !x.hovBlocked))

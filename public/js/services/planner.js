@@ -7,6 +7,7 @@ import { matchVDsToRoute, congestionZones, markForming, matchIncidents, matchNot
 import { predictedDurations, speedSlope } from '../core/predict.js';
 import { traceMatches } from '../core/trace.js';
 import { hovPoints } from '../core/hov.js';
+import { highwayMeters, highwayVias, pickHighwayPreferred } from '../core/highway.js';
 
 /** 把 OSRM route 包成含索引的物件 */
 export function wrapRoute(route) {
@@ -18,7 +19,7 @@ export function wrapRoute(route) {
     const k = route.duration / index.duration;
     setDurations(index, index.segDur.map((d) => d * k));
   }
-  return { raw: route, index, baseSegDur: index.segDur.slice(), baseDuration: index.duration, alley: analyzeAlleys(route) };
+  return { raw: route, index, baseSegDur: index.segDur.slice(), baseDuration: index.duration, alley: analyzeAlleys(route), hwMeters: highwayMeters(route) };
 }
 
 /**
@@ -122,6 +123,15 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [], budgetMs 
     return Promise.race([p, new Promise((r) => setTimeout(() => r([]), Math.max(0, left)))]);
   };
   const corridorP = within(corridorCandidates(origin, dest, ctx, deps).catch(() => []));
+  // 國道／快速道路優先：另外用沿途國道偵測器當經過點，逼出走國道的路線
+  const hwP = ctx.preferHighway
+    ? within(
+        Promise.allSettled(highwayVias(origin, dest, ctx.vds).map((v) => deps.fetchRoutes([origin, v.p, dest], { alternatives: 0 }))).then((res) =>
+          res.filter((x) => x.status === 'fulfilled' && x.value?.[0]).map((x) => Object.assign(evaluate(wrapRoute(x.value[0]), ctx), { hwCand: true })),
+        ),
+        3000,
+      )
+    : Promise.resolve([]);
   // 使用者指定的經過點（例如要走某條國道或替代道路）：另外算一條，跟一般路線並列比較
   const viaP = vias.length
     ? deps
@@ -141,8 +151,8 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [], budgetMs 
       ? within(alleyAvoidCandidates(fastestBad, origin, dest, ctx, deps).catch(() => []), bestValid ? 0 : 3000)
       : Promise.resolve([]);
   // 多找幾條走廊（例如另一條國道、平行的省道），全部用「含即時路況的抵達時間」比
-  const [alleyC, corridorC] = await Promise.all([alleyP, corridorP]);
-  routes.push(...alleyC, ...corridorC);
+  const [alleyC, corridorC, hwC] = await Promise.all([alleyP, corridorP, hwP]);
+  routes.push(...alleyC, ...corridorC, ...hwC);
   // 最快的路線碰到高乘載管制 → 改走官方建議的替代道路（例如國5改走台9北宜、台2濱海）
   const blocked = routes.filter((r) => r.alley.valid && r.hovBlocked).sort(byScore)[0];
   const okNow = routes.filter(usable).sort(byScore)[0];
@@ -190,9 +200,18 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [], budgetMs 
   // 清單：經過巷弄的只留比最快可走路線還快的 1 條，說明為什麼沒選它
   // 比最快的慢超過一半的路線沒有參考價值，不列出（你指定的經過點例外）
   // 全部都碰到高乘載（例如合歡山沒有替代道路）→ 仍列出，但會標示提醒
+  // 國道／快速道路優先：在不比最快慢太多（30%、最多 15 分鐘）的路線中，選國道里程最長的排第一
+  if (ctx.preferHighway) {
+    const hw = pickHighwayPreferred(routes.filter(usable), routeScore);
+    if (hw) {
+      hw.hwPreferred = true;
+      routes = [hw, ...routes.filter((r) => r !== hw)];
+    }
+  }
   const anyUsable = routes.some(usable);
   const okAll = routes.filter((r) => (anyUsable ? usable(r) : r.alley.valid));
-  const okList = okAll.filter((r) => r.via || !okAll.length || r.trafficDuration <= okAll[0].trafficDuration * 1.5);
+  const fastestOk = Math.min(...okAll.map((r) => r.trafficDuration));
+  const okList = okAll.filter((r) => r.via || r.hwPreferred || r.trafficDuration <= fastestOk * 1.5);
   const bestT = okList.length ? routeScore(okList[0]) : Infinity;
   const badOne = routes.find((r) => !okList.includes(r) && !okAll.includes(r) && routeScore(r) < bestT);
   // 最多只放最好的 3 條；說明用的巷弄路線只在好路線不到 3 條時才補上

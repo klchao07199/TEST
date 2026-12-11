@@ -689,3 +689,27 @@ test('巷弄：目的地在巷子裡又沒有完全不經巷弄的路，仍要�
   assert.ok(best, '有路線可以導航');
   assert.equal(best.alley.forced, true);
 });
+
+test('國道優先：里程計算、經過點、挑路線', async () => {
+  const { highwayMeters, highwayVias, pickHighwayPreferred } = await import('../public/js/core/highway.js');
+  const raw = { legs: [{ steps: [{ name: '五權路', distance: 2000 }, { name: '', ref: '國1', distance: 30000 }, { name: '台中交流道', distance: 800 }, { name: '', ref: '74', distance: 5000 }] }] };
+  assert.equal(highwayMeters(raw), 35800);
+  // 台中 → 台北方向（往北）：只挑方向相同、在中段的國道偵測器
+  const o = [120.68, 24.15], d = [121.52, 25.05];
+  const vds = [
+    { id: 'a', lon: 121.1, lat: 24.6, cls: 'freeway', road: '國道1號', links: [{ bearing: 20 }] },
+    { id: 'b', lon: 121.1, lat: 24.62, cls: 'freeway', road: '國道1號', links: [{ bearing: 200 }] }, // 對向
+    { id: 'c', lon: 121.0, lat: 24.55, cls: 'freeway', road: '國道3號', links: [{ bearing: 35 }] },
+    { id: 'e', lon: 120.7, lat: 24.16, cls: 'freeway', road: '國道1號', links: [{ bearing: 20 }] }, // 太靠近起點
+    { id: 'f', lon: 121.05, lat: 24.6, cls: 'city', road: '中正路', links: [{ bearing: 20 }] }, // 不是國道
+  ];
+  const v = highwayVias(o, d, vds);
+  assert.equal(v.length, 2);
+  assert.deepEqual(v.map((x) => x.road).sort(), ['國道1號', '國道3號']);
+  assert.deepEqual(highwayVias(o, [120.70, 24.16], vds), [], '短程不找');
+  // 挑路線：快 1 小時（市區 0 km）vs 慢 10 分鐘（國道 80 km）→ 選國道；慢 40 分鐘 → 太慢不選
+  const mk = (t, hw) => ({ trafficDuration: t, hwMeters: hw, raw: {} });
+  const fast = mk(3600, 0), hw = mk(4200, 80000), slow = mk(6000, 120000);
+  assert.equal(pickHighwayPreferred([fast, hw, slow]), hw);
+  assert.equal(pickHighwayPreferred([fast]), null, '沒有國道路線 → 照最快');
+});
