@@ -4,7 +4,7 @@ import { speedSegments, SPEED_COLORS, StopTracker } from './core/traffic.js';
 import { destFromSpeech } from './core/address.js';
 import { isHighwayStep, isSilentStep, turnThresholds, cameraDistances, overSpeedRule } from './core/voice.js';
 import { CONFIG } from './config.js';
-import { weatherSpeech } from './core/weather-codes.js';
+import { weatherSpeech, specialWeather } from './core/weather-codes.js';
 import { pickHighwayPreferred } from './core/highway.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
 import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.js';
@@ -247,8 +247,9 @@ function wxHTML(w) {
   if (!w) return '—';
   const rain = w.rain > 0 ? `<b>下雨</b> ${w.rain} mm` : '無雨';
   const prob = Number.isFinite(w.precipProb) ? ` 機率${w.precipProb}%` : '';
-  const x = w.extra;
-  const extra = x ? `<span class="wxi${x.warn ? ' warn' : ''}">${x.icon} ${esc(x.text)}</span>` : '';
+  // 第四項：只有特殊天氣（大霧、颱風等級強風、雷雨、豪大雨、結冰）才顯示，平常不佔位置
+  const sp = specialWeather(w);
+  const extra = sp.length ? `<span class="wxi warn">⚠️ ${esc(sp.join('、'))}</span>` : '';
   return `${w.icon} ${w.text}　<b>${w.temp}°C</b><span class="wxi">☔ ${rain}${prob}</span><span class="wxi">💨 風 ${w.wind} km/h</span>${extra}`;
 }
 
