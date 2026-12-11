@@ -1,6 +1,7 @@
 # 產生 public/data/fuel.json、parking.json 的整理程式（開發時在電腦上執行，App 執行時不會用到）
 # 輸入檔（同一資料夾）：tw_places.parquet、tw_infra.parquet（Overture Maps 2026-11-18 台灣範圍）、cpc.json（中油 vipmbr.cpc.com.tw/opendata/getstationinfo）、tpe2.json（臺北市 TCMSV_alldesc.json）
-import pyarrow.parquet as pq, json, re, math, collections
+import pyarrow.parquet as pq, json, re, math, collections, os
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'public', 'data')  # 輸出到專案的 public/data
 from shapely import wkb
 from shapely.geometry import Point
 
@@ -38,11 +39,15 @@ fuel = []; fg = Grid(); skip = collections.Counter()
 for r in places:
     cat = ((r['taxonomy'] or {}).get('primary') or '')
     if cat not in ('gas_station', 'fueling_station'): continue
-    name = ((r['names'] or {}).get('primary') or '').strip()
+    name = ((r['names'] or {}).get('primary') or '').replace('\ufffd', '').strip()
     if (r['confidence'] or 0) < 0.5: skip['低可信度'] += 1; continue
     if (r['operating_status'] or '') in ('permanently_closed', 'closed'): skip['已歇業'] += 1; continue
     if re.search(r'漁船|漁港|機車行|充電|換電|Gogoro|GoStation|洗車廠', name, re.I): skip['非汽車加油'] += 1; continue
     if re.search(r'暫停營業|停業|歇業|結束營業', name): skip['暫停營業'] += 1; continue
+    # 名稱要像加油站（Overture 把瓦斯行、煤氣行甚至無關商家也歸在 gas_station）
+    if not re.search(r'加油|加氣站|油站|石油|Shell|Mech|Smile|速邁樂|台糖|好市多|Costco|全國|台塑|臺塑|福懋|台亞|山隆|北基|西歐|千越', name, re.I) or (
+        re.search(r'煤氣|瓦斯行|瓦斯有限|瓦斯廚具|液化石油氣有限|廚具|仲介|網站|SEO|算命|風水|會館|輪胎|出租|大學|資訊', name) and '加氣站' not in name):
+        skip['不像加油站'] += 1; continue
     p = pt(r)
     if not TW(p) or not name: continue
     b = brand(name, ((r['brand'] or {}).get('names') or {}).get('primary'))
@@ -137,5 +142,5 @@ fuel_out['brands'] = list(bi.keys())
 park_out = {'note': '全台停車場：臺北市停車管理工程處開放資料、Overture Maps places（CDLA-Permissive-2.0）、OpenStreetMap（ODbL，經 Overture base），F14 整理', 'items': []}
 for x in sorted(park, key=lambda z: (z['p'][1], z['p'][0])):
     park_out['items'].append([x['p'][0], x['p'][1], x['n'], x.get('a', ''), x.get('cap') or 0, x.get('fee', ''), x.get('kind', ''), 1 if x.get('cust') else 0])
-json.dump(fuel_out, open('../public/data/fuel.json', 'w'), ensure_ascii=False, separators=(',', ':'))
-json.dump(park_out, open('../public/data/parking.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+json.dump(fuel_out, open(os.path.join(OUT, 'fuel.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
+json.dump(park_out, open(os.path.join(OUT, 'parking.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
