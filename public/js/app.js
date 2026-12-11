@@ -87,7 +87,7 @@ const layers = {
   cams: L.layerGroup().addTo(map),
 };
 const DOT_ICON = L.divIcon({ className: '', html: '<div class="me-icon"></div>', iconSize: [22, 22] });
-// 導航中：寫實 F-14 戰鬥機（機頭指向行進方向）
+// 導航中：寫實雙座三角翼戰鬥機（Gripen F 外形，機頭指向行進方向）
 const NAV_ICON = L.divIcon({
   className: '',
   html: '<div class="me-nav"><img src="img/f14-jet.svg" width="60" height="60" alt="" draggable="false" /></div>',
