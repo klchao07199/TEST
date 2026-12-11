@@ -7,6 +7,7 @@ import { CONFIG, APP_VERSION } from './config.js';
 import { weatherSpeech, specialWeather } from './core/weather-codes.js';
 import { pickHighwayPreferred, hwPointsFromData } from './core/highway.js';
 import { parseFuel, parseParking, nearby, alongRoute } from './core/poi.js';
+import { BASEMAPS, BASEMAP_CHOICES, isNight, resolveBasemap } from './core/basemap.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
 import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.js';
 import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tunnelLaneReport, tunnelCameras } from './core/tunnel.js';
@@ -58,7 +59,27 @@ const map = L.map('map', {
   shiftKeyRotate: false,
   pitchDrag: false,
 }).setView([25.04, 121.55], 12);
-L.tileLayer(CONFIG.tileUrl, { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+// 底圖：🗺️ 按鈕切換，選擇存在這支手機（f14-basemap）。「自動」白天台灣電子地圖、日落後換深色
+let baseChoice = localStorage.getItem('f14-basemap') || 'auto';
+let baseKey = null;
+let baseLayer = null;
+function applyBasemap() {
+  const p = S.pos || S.origin;
+  const key = resolveBasemap(baseChoice, isNight(new Date(), p ? p[1] : 23.7, p ? p[0] : 120.9));
+  if (key === baseKey) return;
+  const b = BASEMAPS[key];
+  const next = L.tileLayer(b.url, { maxZoom: 20, maxNativeZoom: b.maxNativeZoom, attribution: b.attribution, className: b.className || '' });
+  next.addTo(map);
+  if (baseLayer) {
+    // 新圖載完才拿掉舊圖，切換時不會閃白
+    const old = baseLayer;
+    next.once('load', () => map.removeLayer(old));
+    setTimeout(() => map.hasLayer(old) && map.removeLayer(old), 4000);
+  }
+  baseLayer = next;
+  baseKey = key;
+  document.body.classList.toggle('map-dark', key === 'dark');
+}
 const layers = {
   routes: L.layerGroup().addTo(map),
   overlay: L.layerGroup().addTo(map),
@@ -1881,6 +1902,29 @@ $('fuelBtn').onclick = () => openPoi('fuel');
 $('parkBtn').onclick = () => openPoi('parking');
 $('poiClose').onclick = closePoi;
 $('poiPanel').addEventListener('click', (e) => e.target === $('poiPanel') && closePoi());
+
+// ---------------------------------------------------------------- 底圖切換
+function openBasemap() {
+  const ul = $('mapList');
+  ul.innerHTML = '';
+  for (const [k, label] of BASEMAP_CHOICES) {
+    const li = document.createElement('li');
+    li.innerHTML = `<button class="btn${k === baseChoice ? ' on' : ''}">${k === baseChoice ? '✔ ' : ''}${label}</button>`;
+    li.querySelector('button').onclick = () => {
+      baseChoice = k;
+      localStorage.setItem('f14-basemap', k);
+      applyBasemap();
+      $('mapPick').hidden = true;
+    };
+    ul.appendChild(li);
+  }
+  $('mapPick').hidden = false;
+}
+$('mapBtn').onclick = openBasemap;
+$('mapClose').onclick = () => ($('mapPick').hidden = true);
+$('mapPick').addEventListener('click', (e) => e.target === $('mapPick') && ($('mapPick').hidden = true));
+applyBasemap();
+setInterval(applyBasemap, 60000);
 
 // ---------------------------------------------------------------- 自動更新
 // iPhone 主畫面的 App 切到背景再回來，常常只是叫回舊畫面、不會重新載入。

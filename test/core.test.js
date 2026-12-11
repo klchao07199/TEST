@@ -751,3 +751,20 @@ test('加油站、停車場：解析、附近、沿途', async () => {
   const ahead = alongRoute(fuel, index, 1500, { maxOff: 300 });
   assert.deepEqual(ahead.map((x) => x.name), ['台塑某站'], '中油五權站已經開過了');
 });
+
+import { sunTimes, isNight, resolveBasemap, BASEMAPS } from '../public/js/core/basemap.js';
+test('底圖：台中 12/11 日出約 6:30、日落約 17:10，晚上自動換深色', () => {
+  const d = new Date('2026-12-11T04:00:00Z'); // 台灣中午
+  const t = sunTimes(24.14, 120.68, d);
+  const tw = (ms) => { const x = new Date(ms + 8 * 36e5); return x.getUTCHours() * 60 + x.getUTCMinutes(); };
+  assert.ok(Math.abs(tw(t.rise) - (6 * 60 + 30)) <= 12, `日出 ${tw(t.rise)}`);
+  assert.ok(Math.abs(tw(t.set) - (17 * 60 + 10)) <= 12, `日落 ${tw(t.set)}`);
+  assert.equal(isNight(new Date('2026-12-11T04:00:00Z'), 24.14, 120.68), false); // 12:00
+  assert.equal(isNight(new Date('2026-12-11T11:00:00Z'), 24.14, 120.68), true); // 19:00
+  assert.equal(isNight(new Date('2026-12-10T21:00:00Z'), 24.14, 120.68), true); // 05:00
+  assert.equal(resolveBasemap('auto', false), 'emap');
+  assert.equal(resolveBasemap('auto', true), 'dark');
+  assert.equal(resolveBasemap('photo', true), 'photo');
+  assert.equal(resolveBasemap('亂打', false), 'emap');
+  for (const b of Object.values(BASEMAPS)) assert.ok(!/key|token/i.test(b.url), '不能用要金鑰的地圖');
+});

@@ -295,3 +295,16 @@ body.picking #poiBtns { display: none; }
 
 #errBar { position: fixed; z-index: 3000; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); background: #7f1d1d; color: #fff; border-radius: 10px; padding: 10px 12px; font-size: 15px; box-shadow: 0 2px 10px rgba(0,0,0,.6); }
 #errBar[hidden] { display: none; }
+
+/* 底圖切換 */
+#mapPick { position: fixed; z-index: 1250; inset: 0; background: rgba(2, 6, 23, .6); display: flex; align-items: flex-end; justify-content: center; }
+#mapPick[hidden] { display: none; }
+#mapPick .sp-box { width: 100%; max-width: 560px; background: #0f172a; border: 1px solid var(--line); border-radius: 16px 16px 0 0; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); }
+#mapPick .sp-title { font-size: 18px; font-weight: 800; margin-bottom: 8px; }
+#mapList { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+#mapList .btn { width: 100%; font-size: 17px; padding: 12px; text-align: left; }
+#mapList .btn.on { background: var(--blue, #3b82f6); color: #fff; }
+#mapClose { width: 100%; }
+/* 深色地圖：國土測繪中心地圖反轉顏色（只套在底圖，不影響路線、圖示） */
+.tiles-dark { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6); }
+body.map-dark .leaflet-container { background: #1b1f27; }
