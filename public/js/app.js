@@ -11,7 +11,7 @@ import { hhmm } from './core/hov.js';
 import { ZoneTracker, meetAlong } from './core/predict.js';
 import { TraceRecorder } from './core/trace.js';
 import * as api from './services/api.js';
-import { planRoutes, evaluate, findDiversion } from './services/planner.js';
+import { planRoutes, evaluate, findDiversion, routeScore } from './services/planner.js';
 import { makeDemoVDs, resetDemoClock } from './services/demo.js';
 
 const $ = (id) => document.getElementById(id);
@@ -390,6 +390,7 @@ function setDest(p, name) {
     });
   updateButtons();
   refreshWeather();
+  prefetchFor(p);
 }
 
 function setOrigin(p, name) {
@@ -612,18 +613,28 @@ async function refreshTraffic(bbox) {
   return false;
 }
 
-/** OSM 隧道、測速照相 + 政府測速資料 */
-async function loadRouteFeatures(bbox) {
-  const [osm, gov, cctv] = await Promise.all([
-    api.fetchOsmFeatures(bbox).catch(() => ({ tunnels: [], cameras: [] })),
-    api.fetchGovCameras(bbox),
-    api.fetchCCTV(bbox),
-  ]);
-  S.cctv = cctv;
-  S.osm = osm;
-  S.govCams = gov;
-  const n = gov.length + osm.cameras.length;
-  $('camChip').textContent = `測速：${gov.length ? `警政署 ${gov.length}` : ''}${gov.length && osm.cameras.length ? ' + ' : ''}${osm.cameras.length ? `OSM ${osm.cameras.length}` : ''}${n ? ' 筆' : '無資料'}`;
+/** OSM 隧道、測速照相 + 政府測速資料。回傳 { fast, all }：警政署測速與 CCTV 通常很快，OSM 可能很慢，分開通知 */
+function loadRouteFeatures(bbox) {
+  const showChip = () => {
+    const gov = S.govCams;
+    const osm = S.osm;
+    const n = gov.length + osm.cameras.length;
+    $('camChip').textContent = `測速：${gov.length ? `警政署 ${gov.length}` : ''}${gov.length && osm.cameras.length ? ' + ' : ''}${osm.cameras.length ? `OSM ${osm.cameras.length}` : ''}${n ? ' 筆' : '無資料'}`;
+  };
+  const fast = Promise.all([api.fetchGovCameras(bbox).catch(() => []), api.fetchCCTV(bbox).catch(() => [])]).then(([gov, cctv]) => {
+    S.govCams = gov;
+    S.cctv = cctv;
+    showChip();
+  });
+  const all = api
+    .fetchOsmFeatures(bbox)
+    .catch(() => ({ tunnels: [], cameras: [] }))
+    .then((osm) => {
+      S.osm = osm;
+      return fast;
+    })
+    .then(showChip);
+  return { fast, all };
 }
 
 function decorate(r) {
@@ -639,21 +650,71 @@ function decorate(r) {
 // ---------------------------------------------------------------- 規劃
 const deps = { fetchRoutes: api.fetchRoutes };
 
+// 選好目的地就先下載路況與隧道資料，按「規劃路線」時大多已經好了（同一範圍 60 秒內共用）
+const pre = { traffic: null, feat: null };
+function prefetchTraffic(bbox) {
+  const k = bbox.join();
+  if (!pre.traffic || pre.traffic.k !== k || Date.now() - pre.traffic.t > 60_000) pre.traffic = { k, t: Date.now(), p: refreshTraffic(bbox) };
+  return pre.traffic.p;
+}
+function prefetchFeatures(bbox) {
+  const k = bbox.join();
+  if (!pre.feat || pre.feat.k !== k) pre.feat = { k, ...loadRouteFeatures(bbox) };
+  return pre.feat;
+}
+function prefetchFor(dest) {
+  const from = here();
+  if (!from || !dest || S.nav) return;
+  const bbox = bboxOf([from, dest], 0.08);
+  prefetchTraffic(bbox).catch(() => {});
+  prefetchFeatures(bbox);
+}
+
+/** 路況比路線晚到：重新計算各路線的抵達時間；最佳路線改變就提醒 */
+function lateTraffic(planId) {
+  if (S.planId !== planId || S.nav) return;
+  S.routes.forEach((r) => evaluate(r, S.ctx));
+  const usable = S.routes.filter((r) => r.alley.valid && !r.hovBlocked);
+  const best = usable.sort((a, b) => routeScore(a) - routeScore(b))[0];
+  const before = S.active;
+  if (best && before && best !== before && routeScore(best) < routeScore(before) - 60) {
+    S.active = best;
+    S.routes = [best, ...S.routes.filter((r) => r !== best)];
+    toast('即時路況已更新，改選比較快的路線', 5000);
+  }
+  drawRoutes();
+  renderRoutes();
+}
+
 async function plan() {
   const from = here();
   if (!from || !S.dest) return;
   $('planBtn').disabled = true;
   $('routeList').innerHTML = '規劃中…（取得路線、即時路況、隧道與測速資料）';
   try {
+    const t0 = Date.now();
     const bbox = bboxOf([from, S.dest], 0.08);
-    const [, gotLive] = await Promise.all([loadRouteFeatures(bbox), refreshTraffic(bbox)]);
-    if (!gotLive) {
+    // 隧道、測速資料（OpenStreetMap 有時要等很久）不擋路線規劃：先用導航引擎的隧道資訊，資料到了再補上
+    const feat = prefetchFeatures(bbox);
+    // 即時路況最多等 6 秒（選目的地時就已開始下載）；晚到的路況到了再更新路線
+    const trafficP = prefetchTraffic(bbox);
+    const gotLive = await Promise.race([trafficP, new Promise((r) => setTimeout(() => r('late'), Math.max(0, 6000 - (Date.now() - t0))))]);
+    if (gotLive === false) {
       S.ctx.vds = []; // 模擬路況等選定路線後再放
       S.demoAnchor = null;
     }
-    const { routes, best } = await planRoutes(from, S.dest, S.ctx, deps, { vias: S.vias });
+    const { routes, best } = await planRoutes(from, S.dest, S.ctx, deps, { vias: S.vias, budgetMs: Math.max(2500, 9000 - (Date.now() - t0)) });
     S.routes = routes.map(decorate);
     S.active = best;
+    const planId = (S.planId = (S.planId || 0) + 1);
+    const redecorate = () => {
+      if (S.planId !== planId) return; // 已重新規劃
+      S.routes.forEach(decorate);
+      if (!S.nav) renderRoutes();
+    };
+    feat.fast.then(redecorate);
+    feat.all.then(redecorate);
+    if (gotLive === 'late') trafficP.then((ok) => ok && lateTraffic(planId));
     if (!gotLive && best) {
       // 模擬路況：偵測器放在採用的路線上（被排除的巷弄路線不放）
       S.demoAnchor = best;

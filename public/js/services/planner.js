@@ -107,38 +107,45 @@ const routeKey = (r) =>
  * deps: { fetchRoutes(points, opt) }
  * 回傳 { routes: [...含 valid / trafficDuration], best }
  */
-export async function planRoutes(origin, dest, ctx, deps, { vias = [] } = {}) {
+export async function planRoutes(origin, dest, ctx, deps, { vias = [], budgetMs = Infinity } = {}) {
+  // 時間預算：一般路線、走廊、指定經過點同時查；之後的「繞塞車」候選超過預算就不等了。
+  // 不走巷弄、避開高乘載這兩條規則一定要遵守，所以那兩種補救查詢多給 3 秒
+  const deadline = Date.now() + budgetMs;
+  const within = (p, extra = 0) => {
+    const left = deadline + extra - Date.now();
+    if (!Number.isFinite(left)) return p;
+    return Promise.race([p, new Promise((r) => setTimeout(() => r([]), Math.max(0, left)))]);
+  };
+  const corridorP = within(corridorCandidates(origin, dest, ctx, deps).catch(() => []));
+  // 使用者指定的經過點（例如要走某條國道或替代道路）：另外算一條，跟一般路線並列比較
+  const viaP = vias.length
+    ? deps
+        .fetchRoutes([origin, ...vias, dest], { alternatives: 0 })
+        .then((v) => (v?.[0] ? [Object.assign(evaluate(wrapRoute(v[0]), ctx), { via: true })] : []))
+        .catch(() => []) // 經過點無法到達：只顯示一般路線
+    : Promise.resolve([]);
   const raw = await deps.fetchRoutes([origin, dest], { alternatives: 3 });
   let routes = raw.map(wrapRoute);
   routes.forEach((r) => evaluate(r, ctx));
-  // 使用者指定的經過點（例如要走某條國道或替代道路）：另外算一條，跟一般路線並列比較
-  if (vias.length) {
-    try {
-      const v = await deps.fetchRoutes([origin, ...vias, dest], { alternatives: 0 });
-      if (v?.[0]) {
-        const r = evaluate(wrapRoute(v[0]), ctx);
-        r.via = true;
-        routes.push(r);
-      }
-    } catch {
-      /* 經過點無法到達：只顯示一般路線 */
-    }
-  }
+  routes.push(...(await viaP));
   // 最快的路線因為經過巷弄被排除（或全部都經過巷弄）→ 在巷弄周圍加中繼點，逼路線改走大路
   const bestValid = routes.filter((r) => r.alley.valid).sort(byScore)[0];
   const fastestBad = routes.filter((r) => !r.alley.valid).sort(byScore)[0];
-  if (fastestBad && (!bestValid || fastestBad.trafficDuration < bestValid.trafficDuration - 60)) {
-    routes.push(...(await alleyAvoidCandidates(fastestBad, origin, dest, ctx, deps)));
-  }
+  const alleyP =
+    fastestBad && (!bestValid || fastestBad.trafficDuration < bestValid.trafficDuration - 60)
+      ? within(alleyAvoidCandidates(fastestBad, origin, dest, ctx, deps).catch(() => []), bestValid ? 0 : 3000)
+      : Promise.resolve([]);
   // 多找幾條走廊（例如另一條國道、平行的省道），全部用「含即時路況的抵達時間」比
-  routes.push(...(await corridorCandidates(origin, dest, ctx, deps)));
+  const [alleyC, corridorC] = await Promise.all([alleyP, corridorP]);
+  routes.push(...alleyC, ...corridorC);
   // 最快的路線碰到高乘載管制 → 改走官方建議的替代道路（例如國5改走台9北宜、台2濱海）
   const blocked = routes.filter((r) => r.alley.valid && r.hovBlocked).sort(byScore)[0];
   const okNow = routes.filter(usable).sort(byScore)[0];
   if (blocked && (!okNow || routeScore(blocked) < routeScore(okNow))) {
     const vias = [...new Set(blocked.hov.filter((h) => h.active).flatMap((h) => h.rule.bypass))];
-    const res = await Promise.allSettled(
-      vias.map((v) => deps.fetchRoutes([origin, ...v, dest], { alternatives: 0 }).then((value) => ({ value, vias: v }))),
+    const res = await within(
+      Promise.allSettled(vias.map((v) => deps.fetchRoutes([origin, ...v, dest], { alternatives: 0 }).then((value) => ({ value, vias: v })))),
+      3000,
     );
     for (const x0 of res) {
       const x = x0.status === 'fulfilled' ? { status: 'fulfilled', value: x0.value.value, vias: x0.value.vias } : x0;
@@ -148,7 +155,7 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [] } = {}) {
       routes.push(r);
       // 替代道路中途經過巷弄 → 一樣加中繼點逼它走大路
       if (!r.alley.valid) {
-        for (const c of await alleyAvoidCandidatesVia(r, origin, dest, ctx, deps, x.vias)) {
+        for (const c of await within(alleyAvoidCandidatesVia(r, origin, dest, ctx, deps, x.vias).catch(() => []), 3000)) {
           c.hovBypass = true;
           routes.push(c);
         }
@@ -157,7 +164,8 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [] } = {}) {
   }
   // 目前最快的兩條若有塞車，再試著繞過塞車路段
   const top = routes.filter(usable).sort(byScore).slice(0, 2);
-  for (const r of top) if (r.zones.length) routes.push(...(await detourCandidates(r, origin, dest, ctx, deps)));
+  const detours = await within(Promise.all(top.filter((r) => r.zones.length).map((r) => detourCandidates(r, origin, dest, ctx, deps).catch(() => []))));
+  for (const d of detours) routes.push(...d);
   const seen = new Map();
   routes = routes.filter((r) => {
     const k = routeKey(r);

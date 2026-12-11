@@ -525,3 +525,25 @@ test('台灣地址拆解（給 Nominatim 分欄位查門牌）', async () => {
   const lbl = labelFromNominatim({ name: '', address: { house_number: '129', road: '三民路三段', suburb: '北區', city: '臺中市' } });
   assert.equal(lbl.name, '臺中市北區三民路三段129號');
 });
+
+test('規劃時間預算：慢的候選路線不等，主要路線照常回傳', async () => {
+  const { planRoutes } = await import('../public/js/services/planner.js');
+  const o = [120.6, 24.1];
+  const d = [120.9, 24.5]; // 約 50 km，會做走廊探索
+  let calls = 0;
+  const deps = {
+    async fetchRoutes(points) {
+      calls++;
+      const c = points;
+      const idx = buildRouteIndex(c, null);
+      const route = { distance: idx.length, duration: 3000, geometry: { coordinates: c }, legs: [{ steps: [{ name: '台1線', ref: '1', distance: idx.length, maneuver: { type: 'depart' } }] }] };
+      if (points.length > 2) await new Promise((r) => setTimeout(r, 3000)); // 走廊候選很慢
+      return [route];
+    },
+  };
+  const t = Date.now();
+  const { routes, best } = await planRoutes(o, d, { now: Date.now() }, deps, { budgetMs: 300 });
+  assert.ok(Date.now() - t < 1500, `應在預算內回傳，實際 ${Date.now() - t} ms`);
+  assert.ok(best && routes.length >= 1);
+  assert.ok(calls > 1, '走廊候選有送出');
+});

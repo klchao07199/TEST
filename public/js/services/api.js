@@ -251,20 +251,58 @@ export function weatherExtra(w, where = 'origin') {
 
 // ---------- OSM（Overpass）：隧道、測速照相 ----------
 // 先經由本專案伺服器（有快取、避開瀏覽器跨網域限制），失敗才直接查 Overpass
+// 隧道、測速資料很少變動：存在手機上 7 天（Cache Storage，容量比 localStorage 大），
+// 下次規劃同一區域（或被包含的較小區域）直接用，不必再等 OpenStreetMap
+const OSM_CACHE = 'f14-data-osm';
+const OSM_KEEP_MS = 7 * 86400_000;
+async function osmFromCache(bbox) {
+  try {
+    const c = await caches.open(OSM_CACHE);
+    for (const req of await c.keys()) {
+      const m = req.url.match(/osm-cache\/(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\/(\d+)$/);
+      if (!m) continue;
+      const [a, b, cc, d, t] = m.slice(1).map(Number);
+      if (Date.now() - t > OSM_KEEP_MS) {
+        c.delete(req);
+        continue;
+      }
+      if (a <= bbox[0] && b <= bbox[1] && cc >= bbox[2] && d >= bbox[3]) return await (await c.match(req)).json();
+    }
+  } catch {
+    /* 不支援 Cache Storage：直接查 */
+  }
+  return null;
+}
+async function osmToCache(bbox, data) {
+  try {
+    const c = await caches.open(OSM_CACHE);
+    const keys = await c.keys();
+    if (keys.length >= 8) await c.delete(keys[0]); // 最多留 8 個區域
+    await c.put(`osm-cache/${bbox.map((v) => v.toFixed(4)).join(',')}/${Date.now()}`, new Response(JSON.stringify(data)));
+  } catch {
+    /* 存不了就算了 */
+  }
+}
+
 export async function fetchOsmFeatures(bbox) {
+  const cached = await osmFromCache(bbox);
+  if (cached) return cached;
+  let data;
   try {
     if (await isStatic()) throw new Error('static');
-    const j = await getJSON(`api/osm?bbox=${bbox.map((v) => v.toFixed(4)).join(',')}`, { timeout: 40000 });
-    return j.elements ? parseOverpass(j) : j; // Cloudflare 版回傳 Overpass 原始資料
+    const j = await getJSON(`api/osm?bbox=${bbox.map((v) => v.toFixed(4)).join(',')}`, { timeout: 15000 });
+    data = j.elements ? parseOverpass(j) : j; // Cloudflare 版回傳 Overpass 原始資料
   } catch {
     const j = await getJSON(CONFIG.overpassUrl, {
       method: 'POST',
       body: 'data=' + encodeURIComponent(overpassQuery(bbox)),
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      timeout: 30000,
+      timeout: 15000,
     });
-    return parseOverpass(j);
+    data = parseOverpass(j);
   }
+  osmToCache(bbox, data);
+  return data;
 }
 
 // ---------- 後端：國道即時車流、ETC、CCTV、事件、政府測速資料 ----------

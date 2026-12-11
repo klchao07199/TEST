@@ -65,6 +65,7 @@ async function osm(url, env) {
       method: 'POST',
       body: 'data=' + encodeURIComponent(overpassQuery(b)),
       headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'f14-navigation' },
+      signal: AbortSignal.timeout(12000), // Overpass 很忙時會拖很久，手機那邊不要乾等
     });
     if (!r.ok) throw new Error(`Overpass ${r.status}`);
     const text = await r.text();
