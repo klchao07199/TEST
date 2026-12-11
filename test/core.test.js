@@ -580,22 +580,23 @@ test('語音輸入目的地：去掉「導航到」等開頭', async () => {
   assert.equal(destFromSpeech('日月潭'), '日月潭');
 });
 
-test('路況顏色：<20 紫、20～59 橘、60+ 綠，依車速分段', async () => {
+test('路況顏色：<20 咖啡、20～39 紅、40～59 橘、60+ 綠，依車速分段', async () => {
   const { speedClass, speedSegments } = await import('../public/js/core/traffic.js');
   assert.equal(speedClass(0), 'stop');
   assert.equal(speedClass(19), 'stop');
-  assert.equal(speedClass(20), 'slow');
-  assert.equal(speedClass(50), 'slow');
+  assert.equal(speedClass(20), 'jam');
+  assert.equal(speedClass(39), 'jam');
+  assert.equal(speedClass(40), 'slow');
   assert.equal(speedClass(59), 'slow');
   assert.equal(speedClass(60), 'free');
   assert.equal(speedClass(NaN), null);
   const segs = speedSegments(
-    [{ along: 5000, speed: 5 }, { along: 6000, speed: 8 }, { along: 9000, speed: 90 }],
+    [{ along: 5000, speed: 5 }, { along: 6000, speed: 8 }, { along: 9000, speed: 30 }],
     [{ startAlong: 0, endAlong: 12000, speed: 70 }],
     12000,
   );
-  // ETC 整段 70（綠），VD 在 5～6 km 回報幾乎停止（紫），9 km 處 90（綠）
-  assert.deepEqual(segs.map((s) => s.cls), ['free', 'stop', 'free']);
+  // ETC 整段 70（綠），VD 在 5～6 km 回報幾乎停止（咖啡），9 km 處 30（紅）
+  assert.deepEqual(segs.map((s) => s.cls), ['free', 'stop', 'free', 'jam', 'free']);
   assert.equal(segs[1].start, 4000);
   assert.equal(segs[1].end, 7000);
   assert.equal(segs[1].speed, 5);
