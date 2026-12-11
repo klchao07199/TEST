@@ -66,3 +66,14 @@ export function labelFromPhoton(f) {
   if (p.name) return { name: p.name, detail: addr };
   return { name: addr, detail: '' };
 }
+
+/** 語音輸入的句子 → 目的地：去掉「導航到」「我要去」「帶我去」等開頭、句尾的語助詞和標點 */
+export function destFromSpeech(text) {
+  return String(text || '')
+    .trim()
+    .replace(/^(請|幫我)?(導航|開車|帶我|載我|我要|我想)?(到|去|前往|回)+/, '')
+    .replace(/^(導航|前往)/, '')
+    .replace(/[。．.，,！!？?\s]+$/g, '')
+    .replace(/(好了|謝謝|吧|喔|啊)$/, '')
+    .trim();
+}

@@ -1,5 +1,6 @@
 // F14 交通疏通導航 — 主程式
 /* global L */
+import { destFromSpeech } from './core/address.js';
 import { isHighwayStep, isSilentStep, turnThresholds, cameraDistances, overSpeedRule } from './core/voice.js';
 import { CONFIG } from './config.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
@@ -573,6 +574,66 @@ $('dest').addEventListener('focus', () => {
 });
 
 $('searchBtn').onclick = () => search('dest', setDest);
+
+// ---------------------------------------------------------------- 語音輸入目的地
+// 有內建語音辨識（Safari）就直接聽；沒有的話（部分主畫面 App 模式）改用鍵盤上的麥克風聽寫
+const Recog = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recog = null;
+function stopListening() {
+  $('listening').hidden = true;
+  try {
+    recog?.abort();
+  } catch {
+    /* 已停止 */
+  }
+  recog = null;
+}
+$('listenStop').onclick = stopListening;
+$('micBtn').onclick = () => {
+  if (S.nav) return;
+  if (!Recog) {
+    $('dest').value = '';
+    $('dest').focus();
+    toast('請按鍵盤左下角（或空白鍵旁）的 🎤 麥克風，說出目的地，說完按「搜尋」', 7000);
+    return;
+  }
+  speechSynthesis?.cancel();
+  recog = new Recog();
+  recog.lang = 'zh-TW';
+  recog.interimResults = true;
+  recog.maxAlternatives = 1;
+  recog.continuous = false;
+  let finalText = '';
+  $('listenText').textContent = '請說出目的地…';
+  $('listening').hidden = false;
+  recog.onresult = (e) => {
+    const txt = [...e.results].map((r) => r[0].transcript).join('');
+    $('listenText').textContent = txt;
+    if (e.results[e.results.length - 1].isFinal) finalText = txt;
+  };
+  recog.onerror = (e) => {
+    const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? '沒有麥克風權限：請到「設定 > Safari > 麥克風」允許' : e.error === 'no-speech' ? '沒有聽到聲音，請再按一次 🎤' : `語音辨識失敗（${e.error}）`;
+    toast(msg, 6000);
+    stopListening();
+  };
+  recog.onend = async () => {
+    const heard = finalText || $('listenText').textContent;
+    stopListening();
+    const q = destFromSpeech(heard === '請說出目的地…' ? '' : heard);
+    if (!q) return;
+    $('dest').value = q;
+    await search('dest', setDest);
+    // 只有一個結果就直接設為目的地
+    const items = [...$('results').querySelectorAll('li')].filter((li) => li.querySelector('.gname'));
+    if (items.length === 1) items[0].click();
+  };
+  try {
+    recog.start();
+  } catch (e) {
+    toast(`無法開始語音辨識：${e.message}`, 5000);
+    stopListening();
+  }
+};
 $('dest').addEventListener('keydown', (e) => e.key === 'Enter' && search('dest', setDest));
 $('origin').addEventListener('keydown', (e) => e.key === 'Enter' && search('origin', setOrigin));
 $('origin').addEventListener('input', () => {

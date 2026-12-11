@@ -569,3 +569,13 @@ test('語音頻率：市區少講、高速公路照常提醒', async () => {
   assert.equal(cameraAlerts(cams, 760, ann, (c) => v.cameraDistances(c, false)).length, 1);
   assert.equal(cameraAlerts(cams, 900, ann, (c) => v.cameraDistances(c, false)).length, 0, '只講一次');
 });
+
+test('語音輸入目的地：去掉「導航到」等開頭', async () => {
+  const { destFromSpeech } = await import('../public/js/core/address.js');
+  assert.equal(destFromSpeech('導航到台北101'), '台北101');
+  assert.equal(destFromSpeech('我要去逢甲夜市。'), '逢甲夜市');
+  assert.equal(destFromSpeech('帶我去中友百貨'), '中友百貨');
+  assert.equal(destFromSpeech('請導航到台中市北區三民路三段129號'), '台中市北區三民路三段129號');
+  assert.equal(destFromSpeech('回家'), '家');
+  assert.equal(destFromSpeech('日月潭'), '日月潭');
+});

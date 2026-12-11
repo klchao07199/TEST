@@ -24,7 +24,7 @@
       <input id="origin" placeholder="起點（留空 = 目前位置，輸入後按 Enter）" autocomplete="off" />
     </div>
     <div class="row">
-      <input id="dest" placeholder="目的地（地址或地標）" autocomplete="off" />
+      <span class="inwrap"><input id="dest" placeholder="目的地（地址或地標）" autocomplete="off" /><button id="micBtn" class="mic" type="button" title="用說的輸入目的地">🎤</button></span>
       <button id="searchBtn" class="btn primary">搜尋</button>
       <button id="pickBtn" class="btn" title="用手指在地圖上選目的地">📍<span class="lbl"> 選點</span></button>
       <button id="favBtn" class="btn" title="常用目的地">⭐</button>
@@ -116,6 +116,7 @@
     <span id="compassLbl">車頭朝上</span>
   </div>
   <div id="toast" hidden></div>
+  <div id="listening" hidden><div class="ring">🎤</div><div id="listenText">請說出目的地…</div><button id="listenStop" class="btn">取消</button></div>
   <button id="recenterBtn" class="btn primary" hidden>📍 回到我的位置</button>
 
   <div id="installTip" hidden>
