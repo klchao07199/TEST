@@ -312,7 +312,13 @@ function setDest(p, name) {
   S.destName = name;
   $('dest').value = name;
   if (destMarker) destMarker.remove();
-  destMarker = L.marker(ll(p)).addTo(map).bindPopup(esc(name));
+  // 小視窗打開時自動移動地圖，不要被上方欄位、下方路線面板擋住
+  destMarker = L.marker(ll(p))
+    .addTo(map)
+    .bindPopup(destPopup, {
+      autoPanPaddingTopLeft: L.point(10, $('top').offsetHeight + 10),
+      autoPanPaddingBottomRight: L.point(10, $('sheet').offsetHeight + 10),
+    });
   updateButtons();
   refreshWeather();
 }
@@ -341,16 +347,38 @@ function savePlaces(list) {
 }
 const samePlace = (a, p) => Math.abs(a.lon - p[0]) < 1e-4 && Math.abs(a.lat - p[1]) < 1e-4;
 
-function saveCurrentDest() {
+/** 目的地圖釘的小視窗：地名 ＋「⭐ 儲存」按鈕（已存過就顯示「已儲存」） */
+function destPopup() {
+  const div = document.createElement('div');
+  div.className = 'dest-pop';
+  const saved = S.dest && loadPlaces().find((x) => samePlace(x, S.dest));
+  div.innerHTML = `<div class="dn">${esc(S.destName || '目的地')}</div>`;
+  const btn = document.createElement('button');
+  btn.className = 'btn' + (saved ? '' : ' primary');
+  btn.textContent = saved ? `⭐ 已儲存為「${saved.name}」` : '⭐ 儲存這個目的地';
+  btn.disabled = !!saved;
+  btn.onclick = (e) => {
+    L.DomEvent.stop(e); // 不要讓這一下點擊穿透到地圖（會跳出「經過這裡／設為目的地」）
+    if (saveCurrentDest({ showList: false })) {
+      setTimeout(() => destMarker?.getPopup()?.update(), 0); // 重畫小視窗，按鈕變成「已儲存」
+    }
+  };
+  div.appendChild(btn);
+  L.DomEvent.disableClickPropagation(div);
+  return div;
+}
+
+function saveCurrentDest({ showList = true } = {}) {
   if (!S.dest) return toast('請先選好目的地');
   const list = loadPlaces();
   if (list.some((x) => samePlace(x, S.dest))) return toast('這個目的地已經存過了');
   const name = (prompt('幫這個目的地取個名字（例如：家、公司）', S.destName || '') || '').trim();
-  if (!name) return;
+  if (!name) return false;
   list.push({ name, lon: S.dest[0], lat: S.dest[1], addr: S.destName || '' });
   savePlaces(list);
   toast(`已儲存「${name}」`);
-  showPlaces();
+  if (showList) showPlaces();
+  return true;
 }
 
 function showPlaces() {
@@ -360,7 +388,7 @@ function showPlaces() {
   if (S.dest && !list.some((x) => samePlace(x, S.dest))) {
     const li = document.createElement('li');
     li.innerHTML = `<b>＋ 儲存目前的目的地</b>　<span class="muted">${esc(S.destName || '')}</span>`;
-    li.onclick = saveCurrentDest;
+    li.onclick = () => saveCurrentDest();
     ul.appendChild(li);
   }
   if (!list.length) {
