@@ -66,7 +66,7 @@ export function routeScore(r) {
   for (const z of r.zones || []) risk += z.kind === 'jam' ? 120 : z.kind === 'forming' ? 90 : 0;
   return r.trafficDuration + Math.min(risk, 180);
 }
-export const MAX_ROUTES = 5;
+export const MAX_ROUTES = 3;
 const KNOWN_HOV = /國道?\s*5號?.*週日|合歡|台\s*14\s*甲|翠峰|大禹嶺/;
 const byScore = (a, b) => routeScore(a) - routeScore(b);
 /** 可以走：不經過巷弄、也沒有碰到高乘載管制 */
@@ -180,8 +180,9 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [] } = {}) {
   const okList = okAll.filter((r) => r.via || !okAll.length || r.trafficDuration <= okAll[0].trafficDuration * 1.5);
   const bestT = okList.length ? routeScore(okList[0]) : Infinity;
   const badOne = routes.find((r) => !okList.includes(r) && !okAll.includes(r) && routeScore(r) < bestT);
-  routes = [...okList, ...(badOne ? [badOne] : [])];
-  // 最多只放前 5 條（地圖才不會被路線蓋滿）；你指定經過點的那條一定保留
+  // 最多只放最好的 3 條；說明用的巷弄路線只在好路線不到 3 條時才補上
+  routes = [...okList, ...(badOne && okList.length < MAX_ROUTES ? [badOne] : [])];
+  // 你指定經過點的那條一定保留
   const via = routes.find((r) => r.via);
   routes = routes.slice(0, MAX_ROUTES);
   if (via && !routes.includes(via)) routes[MAX_ROUTES - 1] = via;

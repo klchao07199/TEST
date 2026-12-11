@@ -443,9 +443,9 @@ test('高乘載：國5北上週日 15–20 時從宜蘭上國道不能走，會�
   assert.equal(c.best.raw, viaN5, '非管制時段照走國5');
 });
 
-test('路線清單最多 5 條', async () => {
+test('路線清單最多 3 條', async () => {
   const { planRoutes, MAX_ROUTES } = await import('../public/js/services/planner.js');
-  assert.equal(MAX_ROUTES, 5);
+  assert.equal(MAX_ROUTES, 3);
   const o = [121.0, 24.5];
   const d = [121.0, 24.8];
   let n = 0;
@@ -464,8 +464,9 @@ test('路線清單最多 5 條', async () => {
     },
   };
   const { routes } = await planRoutes(o, d, { now: Date.now() }, deps);
-  assert.ok(n > 5);
-  assert.equal(routes.length, 5);
+  assert.ok(n > 3);
+  assert.equal(routes.length, 3);
+  for (let i = 1; i < routes.length; i++) assert.ok(routes[i].trafficDuration >= routes[i - 1].trafficDuration, '由快到慢');
 });
 
 test('道路代號：省道念台3線、縣道念縣129線', async () => {
