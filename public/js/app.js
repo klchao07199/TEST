@@ -724,7 +724,7 @@ document.addEventListener('visibilitychange', () => {
   trafficTick();
 });
 
-function stopNav() {
+function stopNav({ keepSpeech = false } = {}) {
   if (!S.nav) return;
   clearInterval(S.nav.trafficTimer);
   S.nav.sim?.stop();
@@ -733,7 +733,7 @@ function stopNav() {
   meMarker.setIcon(DOT_ICON);
   if (S.pos) meMarker.setLatLng(ll(S.pos));
   $('recenterBtn').hidden = true;
-  speechSynthesis?.cancel();
+  if (!keepSpeech) speechSynthesis?.cancel(); // 抵達時讓「導航結束」播完
   $('planView').hidden = false;
   $('navView').hidden = true;
   $('alert').hidden = true;
@@ -759,7 +759,7 @@ $('recenterBtn').onclick = () => {
 
 $('navBtn').onclick = () => startNav(false);
 $('simBtn').onclick = () => startNav(true);
-$('stopBtn').onclick = stopNav;
+$('stopBtn').onclick = () => stopNav();
 $('muteBtn').onclick = () => {
   S.muted = !S.muted;
   $('muteBtn').textContent = S.muted ? '🔇 語音關' : '🔊 語音開';
@@ -843,11 +843,18 @@ function onPosition(p, speedKmh) {
   $('eta').textContent = fmtClock(new Date(clock() + remTime * 1000));
   $('curSpeed').textContent = Number.isFinite(speedKmh) ? `${Math.round(speedKmh)}` : '—';
 
-  if (remDist < 30) {
-    speak('已抵達目的地', { key: 'arrive', minGapMs: 60000 });
+  // 抵達：沿路線剩不到 30 m，或離目的地直線 40 m 內 → 播報後自動結束導航
+  if (remDist < 30 || (S.dest && haversine(p, S.dest) < 40)) {
+    if (n.arrived) return;
+    n.arrived = true;
+    speak('已抵達目的地，導航結束', { key: 'arrive', minGapMs: 60000 });
     $('nextText').textContent = '已抵達目的地';
     $('nextDist').textContent = '';
     if (n.sim) n.sim.stop();
+    toast('🏁 已抵達目的地，導航結束', 5000);
+    setTimeout(() => {
+      if (S.nav === n) stopNav({ keepSpeech: true });
+    }, 3000);
     return;
   }
 
