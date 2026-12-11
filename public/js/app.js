@@ -6,6 +6,7 @@ import { isHighwayStep, isSilentStep, turnThresholds, cameraDistances, overSpeed
 import { CONFIG, APP_VERSION } from './config.js';
 import { weatherSpeech, specialWeather } from './core/weather-codes.js';
 import { pickHighwayPreferred, hwPointsFromData } from './core/highway.js';
+import { parseFuel, parseParking, nearby, alongRoute } from './core/poi.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
 import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.js';
 import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tunnelLaneReport, tunnelCameras } from './core/tunnel.js';
@@ -1775,6 +1776,111 @@ function renderAhead() {
 
 // ---------------------------------------------------------------- 啟動
 // App 外殼快取（加入主畫面後開啟更快）
+// ---------------------------------------------------------------- 加油站、停車場
+// 資料庫存在網站上（public/data/），第一次用時下載，之後存在手機（沒網路也能查）
+const POI = { fuel: null, parking: null };
+const POI_INFO = {
+  fuel: { title: '⛽ 加油站', icon: '⛽', url: 'data/fuel.json', parse: parseFuel, src: '資料：台灣中油官方站點、Overture Maps（含其他品牌）' },
+  parking: { title: '🅿️ 停車場', icon: '🅿️', url: 'data/parking.json', parse: parseParking, src: '資料：臺北市停管處、OpenStreetMap、Overture Maps' },
+};
+const poiLayer = L.layerGroup().addTo(map);
+let poiKind = 'fuel';
+let poiMode = 'here';
+async function loadPoi(kind) {
+  if (!POI[kind]) POI[kind] = POI_INFO[kind].parse(await (await fetch(POI_INFO[kind].url)).json());
+  return POI[kind];
+}
+function poiModes(kind) {
+  const m = [];
+  if (S.nav && kind === 'fuel') m.push(['route', '沿途（前方）']);
+  if (S.dest) m.push(['dest', '目的地附近']);
+  m.push(['here', '目前位置附近']);
+  return m;
+}
+async function openPoi(kind) {
+  poiKind = kind;
+  const modes = poiModes(kind);
+  // 預設：導航中加油找沿途、停車找目的地；沒導航時找目前位置附近
+  poiMode = S.nav ? modes[0][0] : 'here';
+  $('poiTitle').textContent = POI_INFO[kind].title;
+  $('poiSrc').textContent = POI_INFO[kind].src;
+  $('poiPanel').hidden = false;
+  await renderPoi();
+}
+function closePoi() {
+  $('poiPanel').hidden = true;
+  poiLayer.clearLayers();
+}
+async function renderPoi() {
+  const kind = poiKind;
+  $('poiModes').innerHTML = '';
+  for (const [m, label] of poiModes(kind)) {
+    const b = document.createElement('button');
+    b.className = `btn${m === poiMode ? ' on' : ''}`;
+    b.textContent = label;
+    b.onclick = () => ((poiMode = m), renderPoi());
+    $('poiModes').appendChild(b);
+  }
+  const ul = $('poiList');
+  ul.innerHTML = '<li class="muted">載入中…</li>';
+  let items;
+  try {
+    items = await loadPoi(kind);
+  } catch {
+    ul.innerHTML = '<li class="muted">資料下載失敗，請確認網路後再試一次</li>';
+    return;
+  }
+  const here = S.pos || (S.nav && S.active ? pointAtAlong(S.active.index, S.nav.along) : null);
+  let list = [];
+  let empty = '';
+  if (poiMode === 'route' && S.nav && S.active) {
+    list = alongRoute(items, S.active.index, S.nav.along, { maxOff: 500, max: 15 });
+    empty = '前方路線 500 公尺內沒有加油站';
+  } else {
+    const center = poiMode === 'dest' ? S.dest : here;
+    if (!center) {
+      ul.innerHTML = '<li class="muted">還沒有定位，請稍候再試</li>';
+      return;
+    }
+    list = nearby(items, center, { max: 15, radius: kind === 'parking' ? 2000 : 8000 });
+    empty = kind === 'parking' ? '2 公里內沒有找到停車場' : '8 公里內沒有找到加油站';
+  }
+  ul.innerHTML = list.length ? '' : `<li class="muted">${empty}</li>`;
+  poiLayer.clearLayers();
+  list.forEach((it, i) => {
+    const li = document.createElement('li');
+    const dLabel = poiMode === 'route' ? `前方 ${fmtDist(it.dist)}` : fmtDist(it.dist);
+    const acts = S.nav
+      ? '<button class="btn primary" data-m="first">先去這裡</button><button class="btn" data-m="last">最後再去</button>'
+      : '<button class="btn primary" data-m="go">導航到這裡</button>';
+    li.innerHTML = `<div class="pn"><span>${i + 1}. ${esc(it.name)}</span><span class="pd">${dLabel}</span></div>${it.addr ? `<div class="pa">${esc(it.addr)}</div>` : ''}${
+      it.tags.length ? `<div class="pt">${it.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''
+    }<div class="pb">${acts}</div>`;
+    li.querySelectorAll('button').forEach((b) => (b.onclick = () => pickPoi(it, b.dataset.m)));
+    ul.appendChild(li);
+    L.marker(ll(it.p), { icon: L.divIcon({ className: 'poi-icon', html: `${POI_INFO[kind].icon}<b>${i + 1}</b>`, iconSize: [26, 26] }) })
+      .on('click', () => li.scrollIntoView({ behavior: 'smooth', block: 'center' }))
+      .addTo(poiLayer);
+  });
+  if (list.length) map.fitBounds(L.latLngBounds(list.map((x) => ll(x.p))).pad(0.2), { maxZoom: 16 });
+}
+function pickPoi(it, mode) {
+  closePoi();
+  if (mode === 'go') {
+    setDest(it.p, it.name);
+    return;
+  }
+  if (S.stops.length >= MAX_DESTS - 1) {
+    toast(`目的地最多 ${MAX_DESTS} 個，已經滿了`, 4000);
+    return;
+  }
+  addStop(it.p, it.name, mode);
+}
+$('fuelBtn').onclick = () => openPoi('fuel');
+$('parkBtn').onclick = () => openPoi('parking');
+$('poiClose').onclick = closePoi;
+$('poiPanel').addEventListener('click', (e) => e.target === $('poiPanel') && closePoi());
+
 // ---------------------------------------------------------------- 自動更新
 // iPhone 主畫面的 App 切到背景再回來，常常只是叫回舊畫面、不會重新載入。
 // 所以每次打開／切回 App 都去網站查版本，有新版而且沒在導航就自動重新載入；導航中就等結束再更新。

@@ -199,3 +199,9 @@ data/                   測速照相資料、歷史路況檔（自動產生）
 - 目的地、我的最愛、搜尋紀錄、個人行車紀錄：**只存在自己的手機**（瀏覽器 localStorage / Cache Storage），網站不收、不存，也看不到別人的。
 - 網站（Cloudflare）只轉送政府公開的交通資料與 OpenStreetMap 公開資料，不保存任何人的查詢。
 - 規劃路線、找地址、查天氣時，手機會直接把需要的座標或地名送給那幾個免費服務（OSRM、Nominatim、Photon、Open-Meteo）；這是功能必要的，它們不會公開這些查詢。
+
+## 加油站、停車場資料庫
+
+- 加油站（約 2360 站）：台灣中油加油站服務資訊（政府資料開放授權，含營業時間、油品、自助、國道）＋ Overture Maps places（CDLA-Permissive-2.0，台塑、全國、福懋等其他品牌）。
+- 停車場（約 1.4 萬處）：臺北市停車管理工程處開放資料、OpenStreetMap（ODbL，經 Overture Maps base）、Overture Maps places。已排除私人、路邊格、機車停車。
+- 重建：`tools/build_poi.py`。

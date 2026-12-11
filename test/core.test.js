@@ -731,3 +731,23 @@ test('版本號：App 與 sw.js 一致（自動更新靠這個比對）', async 
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
   assert.equal(sw.match(/VERSION\s*=\s*'([^']+)'/)[1], APP_VERSION);
 });
+
+test('加油站、停車場：解析、附近、沿途', async () => {
+  const { parseFuel, parseParking, nearby, alongRoute } = await import('../public/js/core/poi.js');
+  const fuel = parseFuel({ brands: ['中油', '台塑'], items: [
+    [120.680, 24.150, '中油五權站', '台中市', 0, 0, '00:00-24:00', 1 | 2 | 4 | 8 | 16],
+    [120.700, 24.150, '台塑某站', '', 1, 0, '', 0],
+    [121.500, 25.000, '台北站', '', 0, 0, '07:00-21:00', 2],
+  ] });
+  assert.deepEqual(fuel[0].tags, ['24小時', '92', '95', '98', '柴油', '自助']);
+  assert.equal(fuel[1].brand, '台塑');
+  const near = nearby(fuel, [120.684, 24.149], { radius: 5000 });
+  assert.deepEqual(near.map((x) => x.name), ['中油五權站', '台塑某站'], '依距離排序、遠的不列');
+  const park = parseParking({ items: [[120.68, 24.15, '', '', 120, '收費', '地下', 0]] });
+  assert.equal(park[0].name, '地下停車場');
+  assert.deepEqual(park[0].tags, ['約 120 格', '收費', '地下']);
+  // 沿途：往東的路線，前方 300 m 內的才列，後面的不列
+  const index = buildRouteIndex([[120.670, 24.150], [120.690, 24.150], [120.710, 24.150]]);
+  const ahead = alongRoute(fuel, index, 1500, { maxOff: 300 });
+  assert.deepEqual(ahead.map((x) => x.name), ['台塑某站'], '中油五權站已經開過了');
+});

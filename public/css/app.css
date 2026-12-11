@@ -267,3 +267,28 @@ body.navmax #recenterBtn { bottom: calc(16px + env(safe-area-inset-bottom)); }
   border: 2px solid #fff; font-size: 15px; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
 
 #appVer { font-size: 12px; text-align: right; opacity: .6; margin-top: 2px; }
+
+/* 加油站、停車場 */
+#poiBtns { position: fixed; z-index: 900; left: 8px; top: calc(var(--top-h, 170px) + 72px); display: flex; flex-direction: column; gap: 8px; }
+#poiBtns .btn { width: 46px; height: 46px; padding: 0; font-size: 24px; border-radius: 12px; background: rgba(15, 23, 42, .88); box-shadow: 0 2px 8px rgba(0,0,0,.5); }
+body.picking #poiBtns { display: none; }
+#poiPanel { position: fixed; z-index: 1250; inset: 0; background: rgba(2, 6, 23, .6); display: flex; align-items: flex-end; justify-content: center; }
+#poiPanel[hidden] { display: none; }
+#poiPanel .sp-box { width: 100%; max-width: 560px; background: #0f172a; border: 1px solid var(--line); border-radius: 16px 16px 0 0; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); max-height: 62vh; overflow-y: auto; }
+#poiPanel .sp-title { font-size: 18px; font-weight: 800; margin-bottom: 8px; }
+#poiModes { gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
+#poiModes .btn { flex: 1; font-size: 15px; padding: 8px 4px; }
+#poiModes .btn.on { background: var(--blue, #3b82f6); color: #fff; }
+#poiList { list-style: none; margin: 4px 0; padding: 0; }
+#poiList li { padding: 10px 2px; border-bottom: 1px solid var(--line); }
+#poiList .pn { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; font-size: 17px; }
+#poiList .pd { flex: none; color: #fbbf24; font-size: 15px; }
+#poiList .pa { font-size: 13px; color: #94a3b8; margin-top: 2px; }
+#poiList .pt { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+#poiList .pt span { font-size: 12px; padding: 1px 6px; border-radius: 6px; background: #1e293b; color: #cbd5e1; }
+#poiList .pb { display: flex; gap: 8px; margin-top: 8px; }
+#poiList .pb .btn { flex: 1; font-size: 15px; padding: 8px 4px; }
+#poiPanel .poi-src { font-size: 11px; margin: 4px 0 8px; }
+#poiClose { width: 100%; }
+.poi-icon { font-size: 22px; line-height: 26px; text-align: center; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
+.poi-icon b { position: absolute; left: 18px; top: -6px; font-size: 11px; background: #0f172a; color: #fff; border-radius: 8px; padding: 0 4px; }

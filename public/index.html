@@ -120,6 +120,20 @@
     <svg viewBox="0 0 40 40" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#0f172a" fill-opacity=".8" stroke="#475569"/><path d="M20 6 L25 20 L15 20 Z" fill="#ef4444"/><path d="M20 34 L25 20 L15 20 Z" fill="#e2e8f0"/></svg>
     <span id="compassLbl">車頭朝上</span>
   </div>
+  <!-- 加油站、停車場 -->
+  <div id="poiBtns">
+    <button id="fuelBtn" class="btn" title="加油站">⛽</button>
+    <button id="parkBtn" class="btn" title="停車場">🅿️</button>
+  </div>
+  <div id="poiPanel" hidden>
+    <div class="sp-box">
+      <div class="sp-title" id="poiTitle">加油站</div>
+      <div id="poiModes" class="row"></div>
+      <ul id="poiList"></ul>
+      <div class="muted poi-src" id="poiSrc"></div>
+      <button id="poiClose" class="btn">關閉</button>
+    </div>
+  </div>
   <div id="toast" hidden></div>
   <!-- 導航中新增目的地 -->
   <div id="stopPick" hidden>
