@@ -622,3 +622,22 @@ test('車速 0 持續 2 分鐘以上：深咖啡色；沒車經過不算停住',
   const segs = speedSegments([{ along: 3000, speed: 0, stoppedSec: 150 }], [], 10000);
   assert.equal(segs[0].cls, 'halt');
 });
+
+test('多個目的地：依序經過停靠點，路線包含所有點', async () => {
+  const { planWithStops } = await import('../public/js/services/planner.js');
+  const o = [120.68, 24.15];
+  const s1 = [120.70, 24.20];
+  const d = [120.72, 24.25];
+  let asked = null;
+  const deps = {
+    async fetchRoutes(points) {
+      asked = points;
+      const idx = buildRouteIndex(points, null);
+      return [{ distance: idx.length, duration: 1200, geometry: { coordinates: points }, legs: points.slice(1).map(() => ({ steps: [{ name: '台3線', ref: '3', distance: idx.length / 2, maneuver: { type: 'depart' } }] })) }];
+    },
+  };
+  const r = await planWithStops(o, [s1], d, { now: Date.now() }, deps);
+  assert.deepEqual(asked, [o, s1, d], '依序：起點 → 第 1 個目的地 → 最後目的地');
+  assert.equal(r.stops, 1);
+  assert.ok(r.alley.valid);
+});

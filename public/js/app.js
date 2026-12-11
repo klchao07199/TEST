@@ -14,7 +14,7 @@ import { hhmm } from './core/hov.js';
 import { ZoneTracker, meetAlong } from './core/predict.js';
 import { TraceRecorder } from './core/trace.js';
 import * as api from './services/api.js';
-import { planRoutes, evaluate, findDiversion, routeScore } from './services/planner.js';
+import { planRoutes, planWithStops, evaluate, findDiversion, routeScore } from './services/planner.js';
 import { makeDemoVDs, resetDemoClock } from './services/demo.js';
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +23,7 @@ const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? esc(u) : '');
 
 // ---------------------------------------------------------------- 狀態
 const S = {
+  stops: [], // 導航中新增的目的地（依序先到這些，最後到 dest）
   pos: null, // [lon, lat]
   heading: null,
   speedKmh: null,
@@ -402,6 +403,8 @@ $('pickOk').onclick = () => {
 function setDest(p, name) {
   S.dest = p;
   S.vias = [];
+  S.stops = [];
+  drawStopMarkers();
   renderVias();
   showDestName(name);
   // 只有座標（地圖選點、輸入座標）：背景查出地址，顯示地址比較看得懂
@@ -611,7 +614,48 @@ function stopListening() {
   recog = null;
 }
 $('listenStop').onclick = stopListening;
-$('micBtn').onclick = () => {
+/** 聽一句話，回傳文字（已去掉「導航到」等開頭）；沒聽到回傳空字串 */
+function listenOnce(prompt = '請說出目的地…') {
+  return new Promise((resolve) => {
+    speechSynthesis?.cancel();
+    recog = new Recog();
+    recog.lang = 'zh-TW';
+    recog.interimResults = true;
+    recog.maxAlternatives = 1;
+    recog.continuous = false;
+    let finalText = '';
+    let failed = false;
+    $('listenText').textContent = prompt;
+    $('listening').hidden = false;
+    recog.onresult = (e) => {
+      const txt = [...e.results].map((r) => r[0].transcript).join('');
+      $('listenText').textContent = txt;
+      if (e.results[e.results.length - 1].isFinal) finalText = txt;
+    };
+    recog.onerror = (e) => {
+      failed = true;
+      const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? '沒有麥克風權限：請到「設定 > Safari > 麥克風」允許' : e.error === 'no-speech' ? '沒有聽到聲音，請再按一次 🎤' : `語音辨識失敗（${e.error}）`;
+      toast(msg, 6000);
+      stopListening();
+      resolve('');
+    };
+    recog.onend = () => {
+      if (failed) return;
+      const heard = finalText || $('listenText').textContent;
+      stopListening();
+      resolve(destFromSpeech(heard === prompt ? '' : heard));
+    };
+    try {
+      recog.start();
+    } catch (e) {
+      toast(`無法開始語音辨識：${e.message}`, 5000);
+      stopListening();
+      resolve('');
+    }
+  });
+}
+
+$('micBtn').onclick = async () => {
   if (S.nav) return;
   if (!Recog) {
     $('dest').value = '';
@@ -619,43 +663,118 @@ $('micBtn').onclick = () => {
     toast('請按鍵盤左下角（或空白鍵旁）的 🎤 麥克風，說出目的地，說完按「搜尋」', 7000);
     return;
   }
-  speechSynthesis?.cancel();
-  recog = new Recog();
-  recog.lang = 'zh-TW';
-  recog.interimResults = true;
-  recog.maxAlternatives = 1;
-  recog.continuous = false;
-  let finalText = '';
-  $('listenText').textContent = '請說出目的地…';
-  $('listening').hidden = false;
-  recog.onresult = (e) => {
-    const txt = [...e.results].map((r) => r[0].transcript).join('');
-    $('listenText').textContent = txt;
-    if (e.results[e.results.length - 1].isFinal) finalText = txt;
-  };
-  recog.onerror = (e) => {
-    const msg = e.error === 'not-allowed' || e.error === 'service-not-allowed' ? '沒有麥克風權限：請到「設定 > Safari > 麥克風」允許' : e.error === 'no-speech' ? '沒有聽到聲音，請再按一次 🎤' : `語音辨識失敗（${e.error}）`;
-    toast(msg, 6000);
-    stopListening();
-  };
-  recog.onend = async () => {
-    const heard = finalText || $('listenText').textContent;
-    stopListening();
-    const q = destFromSpeech(heard === '請說出目的地…' ? '' : heard);
-    if (!q) return;
-    $('dest').value = q;
-    await search('dest', setDest);
-    // 只有一個結果就直接設為目的地
-    const items = [...$('results').querySelectorAll('li')].filter((li) => li.querySelector('.gname'));
-    if (items.length === 1) items[0].click();
-  };
-  try {
-    recog.start();
-  } catch (e) {
-    toast(`無法開始語音辨識：${e.message}`, 5000);
-    stopListening();
-  }
+  const q = await listenOnce();
+  if (!q) return;
+  $('dest').value = q;
+  await search('dest', setDest);
+  // 只有一個結果就直接設為目的地
+  const items = [...$('results').querySelectorAll('li')].filter((li) => li.querySelector('.gname'));
+  if (items.length === 1) items[0].click();
 };
+
+// ---------------------------------------------------------------- 導航中新增目的地（最多 3 個）
+// 「先去這裡」= 中途停靠，到了再繼續往原目的地；「最後再去」= 原目的地之後的下一個目的地
+const MAX_DESTS = 3;
+let stopLayer = L.layerGroup().addTo(map);
+function drawStopMarkers() {
+  stopLayer.clearLayers();
+  S.stops.forEach((st, i) => {
+    L.marker(ll(st.p), { icon: L.divIcon({ className: 'stop-icon', html: `<b>${i + 1}</b>`, iconSize: [28, 28] }) })
+      .bindTooltip(`第 ${i + 1} 個目的地：${esc(st.name)}`)
+      .addTo(stopLayer);
+  });
+}
+function openStopPick() {
+  if (!S.nav) return;
+  if (S.stops.length >= MAX_DESTS - 1) {
+    toast(`目的地最多 ${MAX_DESTS} 個，已經滿了`, 4000);
+    speak(`目的地最多${MAX_DESTS}個，已經滿了`);
+    return;
+  }
+  $('stopQ').value = '';
+  $('stopResults').innerHTML = '';
+  $('stopPick').hidden = false;
+}
+function closeStopPick() {
+  $('stopPick').hidden = true;
+}
+async function searchStops(q) {
+  const ul = $('stopResults');
+  q = (q || '').trim();
+  if (!q) return;
+  $('stopQ').value = q;
+  ul.innerHTML = '<li class="muted">搜尋中…</li>';
+  try {
+    const res = await api.geocode(q, S.pos || pointAtAlong(S.active.index, S.nav.along));
+    ul.innerHTML = res.length ? '' : '<li class="muted">找不到這個地點，請換個說法</li>';
+    for (const r of res.slice(0, 5)) {
+      const li = document.createElement('li');
+      li.innerHTML = `<span class="gname">${r.approx ? '⚠️ ' : ''}${esc(r.name)}</span>${r.detail ? `<small class="gdetail">${esc(r.detail)}</small>` : ''}
+        <span class="sp-acts"><button class="btn primary" data-m="first">先去這裡</button><button class="btn" data-m="last">最後再去</button></span>`;
+      li.querySelectorAll('button').forEach((b) => (b.onclick = () => addStop([r.lon, r.lat], r.name, b.dataset.m)));
+      ul.appendChild(li);
+    }
+  } catch (e) {
+    ul.innerHTML = '<li class="muted">搜尋服務暫時忙碌或連不上，請過幾秒再試一次</li>';
+  }
+}
+async function addStop(p, name, mode) {
+  closeStopPick();
+  if (!S.nav) return;
+  if (mode === 'first') S.stops.unshift({ p, name });
+  else {
+    S.stops.push({ p: S.dest, name: S.destName || '原目的地' });
+    S.dest = p;
+    showDestName(name);
+    if (destMarker) destMarker.setLatLng(ll(p));
+  }
+  drawStopMarkers();
+  const total = S.stops.length + 1;
+  toast(`已加入目的地（共 ${total} 個），重新規劃路線…`, 4000);
+  speak(mode === 'first' ? `先去${name}，再前往原目的地。重新規劃路線` : `已加入第${total}個目的地，重新規劃路線`);
+  await replanStops();
+  refreshWeather();
+}
+/** 從目前位置依序經過所有目的地重新規劃 */
+async function replanStops() {
+  const n = S.nav;
+  if (!n) return;
+  const from = n.sim ? pointAtAlong(S.active.index, n.along) : S.pos || pointAtAlong(S.active.index, n.along);
+  n.rerouting = true;
+  try {
+    const stops = S.stops.map((x) => x.p);
+    const r = await planWithStops(from, stops, S.dest, S.ctx, deps);
+    if (!r || !S.nav) return;
+    if (!r.alley.valid) toast('注意：找不到完全不經過巷弄的路線', 6000);
+    activate(decorate(r));
+    S.nav.sim?.jumpTo(0);
+    // 新的目的地可能在原本範圍外：補抓隧道、測速資料
+    const feat = prefetchFeatures(bboxOf([from, ...stops, S.dest], 0.08));
+    const again = () => S.active === r && (decorate(r), drawRoutes());
+    feat.fast.then(again);
+    feat.all.then(again);
+  } catch (e) {
+    toast(`重新規劃失敗：${e.message}`, 5000);
+  } finally {
+    if (S.nav) S.nav.rerouting = false;
+  }
+}
+$('miniMic').onclick = async () => {
+  if (!S.nav) return;
+  openStopPick();
+  if ($('stopPick').hidden) return;
+  if (!Recog) {
+    $('stopQ').focus();
+    toast('請按鍵盤上的 🎤 麥克風說出地點，再按「搜尋」', 6000);
+    return;
+  }
+  const q = await listenOnce('請說出要加入的目的地…');
+  if (q) searchStops(q);
+};
+$('stopSearch').onclick = () => searchStops($('stopQ').value);
+$('stopQ').addEventListener('keydown', (e) => e.key === 'Enter' && searchStops($('stopQ').value));
+$('stopCancel').onclick = closeStopPick;
+
 $('dest').addEventListener('keydown', (e) => e.key === 'Enter' && search('dest', setDest));
 $('origin').addEventListener('keydown', (e) => e.key === 'Enter' && search('origin', setOrigin));
 $('origin').addEventListener('input', () => {
@@ -1020,13 +1139,22 @@ function drawRoutes(fit = false) {
 function stepAlongs(r) {
   const out = [];
   let hint;
-  for (const leg of r.raw.legs) {
+  const legs = r.raw.legs;
+  legs.forEach((leg, li) => {
     for (const s of leg.steps) {
       const pr = projectOnRoute(r.index, s.maneuver.location, hint);
       hint = { seg: pr.seg, back: 2, fwd: 5000 };
-      out.push({ step: s, along: pr.along, text: instruction(s) });
+      const o = { step: s, along: pr.along, text: instruction(s) };
+      // 中途的「抵達」：新增的目的地 → 抵達下一個目的地；規劃時點的經過點 → 不講
+      if (s.maneuver.type === 'arrive' && li < legs.length - 1) {
+        if (li < (r.stops || 0)) {
+          o.text = '抵達下一個目的地';
+          o.stop = true;
+        } else o.silent = true;
+      }
+      out.push(o);
     }
-  }
+  });
   return out;
 }
 
@@ -1044,6 +1172,8 @@ function highwayAt(along) {
 function activate(r) {
   S.active = r;
   S.nav.steps = stepAlongs(r);
+  S.nav.stopAlongs = S.nav.steps.filter((x) => x.stop).map((x) => x.along); // 每個中途目的地在路線上的位置
+  S.nav.stopLeg = 0;
   S.nav.along = 0;
   S.nav.seg = 0;
   S.nav.offCount = 0;
@@ -1134,6 +1264,9 @@ function stopNav({ keepSpeech = false } = {}) {
   $('top').querySelectorAll('.row').forEach((el) => (el.hidden = false));
   document.body.classList.remove('navmax');
   $('navMini').hidden = true;
+  $('stopPick').hidden = true;
+  S.stops = [];
+  drawStopMarkers();
   drawRoutes(true);
   updateButtons();
   updateDestSave();
@@ -1278,10 +1411,28 @@ function onPosition(p, speedKmh) {
   //   1. 沿路線剩不到 30 m，或離目的地／路線終點直線 40 m 內
   //   2. 離目的地／路線終點 150 m 內，車速低於 12 km/h 持續 8 秒（開進園區、停車場停好）
   const slow = !Number.isFinite(speedKmh) || speedKmh < 12;
-  if (nearDest < 150 && slow) n.slowSince ??= clock();
+  // 中途的目的地：沿路線到了那一段的終點、離它 40 m 內、或 150 m 內停好 8 秒，就換下一個，導航繼續
+  if (S.stops.length) {
+    const st = S.stops[0];
+    const ds = haversine(p, st.p);
+    const legEnd = n.stopAlongs?.[n.stopLeg];
+    if (ds < 150 && slow) n.stopSlowSince ??= clock();
+    else n.stopSlowSince = null;
+    if ((legEnd != null && n.along >= legEnd - 30) || ds < 40 || (n.stopSlowSince != null && clock() - n.stopSlowSince >= 8000)) {
+      S.stops.shift();
+      n.stopLeg++;
+      n.stopSlowSince = null;
+      n.stopNo = (n.stopNo || 0) + 1;
+      drawStopMarkers();
+      const msg = `已抵達第${n.stopNo}個目的地${st.name ? `，${st.name}` : ''}。繼續前往下一個目的地`;
+      speak(msg);
+      toast(`📍 ${msg}`, 6000);
+    }
+  }
+  if (nearDest < 150 && slow && !S.stops.length) n.slowSince ??= clock(); // 中途目的地還沒到，不會因為路過最終目的地就結束
   else n.slowSince = null;
   const parked = n.slowSince !== null && n.slowSince !== undefined && clock() - n.slowSince >= 8000;
-  if (remDist < 30 || nearDest < 40 || parked) {
+  if (remDist < 30 || (nearDest < 40 && !S.stops.length) || parked) {
     if (n.arrived) return;
     n.arrived = true;
     speak('已抵達目的地，導航結束', { key: 'arrive', minGapMs: 60000 });
@@ -1304,12 +1455,12 @@ function onPosition(p, speedKmh) {
     $('nextText').textContent = next.text;
     const hw = highwayAt(n.along);
     const ths = turnThresholds(hw);
-    if (!isSilentStep(next.step)) {
+    if (!isSilentStep(next.step) && !next.silent) {
       for (const th of ths) {
         const key = `${Math.round(next.along)}@${th}`;
         if (d <= th && !n.stepAnnounced.has(key)) {
           ths.filter((x) => x >= th).forEach((x) => n.stepAnnounced.add(`${Math.round(next.along)}@${x}`));
-          const after = n.steps.find((s) => s.along > next.along + 5 && !isSilentStep(s.step));
+          const after = n.steps.find((s) => s.along > next.along + 5 && !isSilentStep(s.step) && !s.silent);
           const then = !hw && after && after.along - next.along < 120 ? `，接著${after.text.split('，')[0]}` : '';
           if (after && then) n.stepAnnounced.add(`${Math.round(after.along)}@${turnThresholds(false)[0]}`); // 已經一起講了
           if (th === 60) speak(next.text);
@@ -1509,6 +1660,11 @@ function zoneKey(n, z) {
 
 async function computeDiversion(z) {
   const n = S.nav;
+  // 有多個目的地時不另找替代路線（替代路線不會經過中途的目的地）
+  if (S.stops.length) {
+    n.diversions.set(z.id, { result: null, at: clock() });
+    return;
+  }
   n.diversions.set(z.id, { pending: true });
   try {
     const pos = pointAtAlong(S.active.index, n.along);
@@ -1579,8 +1735,11 @@ async function reroute(p, why) {
   n.rerouting = true;
   speak(why, { key: 'reroute', minGapMs: 90000, extra: true }); // 大樓間 GPS 飄移容易一直重算：1 分半內只講一次
   try {
-    const { best } = await planRoutes(p, S.dest, S.ctx, deps);
-    if (best && S.nav) activate(decorate(best));
+    const best = S.stops.length ? await planWithStops(p, S.stops.map((x) => x.p), S.dest, S.ctx, deps) : (await planRoutes(p, S.dest, S.ctx, deps)).best;
+    if (best && S.nav) {
+      activate(decorate(best));
+      S.nav.sim?.jumpTo(0);
+    }
   } catch (e) {
     toast(`重新規劃失敗：${e.message}`);
   } finally {

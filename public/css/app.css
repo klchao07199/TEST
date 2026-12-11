@@ -249,3 +249,19 @@ body.navmax #recenterBtn { bottom: calc(16px + env(safe-area-inset-bottom)); }
 /* 路況顏色圖例 */
 .chip.legend { display: inline-flex; align-items: center; gap: 4px; }
 .chip.legend i { display: inline-block; width: 14px; height: 6px; border-radius: 3px; margin-left: 4px; }
+
+/* 導航中新增目的地 */
+#stopPick { position: fixed; z-index: 1250; inset: 0; background: rgba(2, 6, 23, .7); display: flex; align-items: flex-start; justify-content: center;
+  padding: calc(70px + env(safe-area-inset-top)) 10px 10px; }
+#stopPick[hidden] { display: none; }
+#stopPick .sp-box { width: 100%; max-width: 520px; background: #0f172a; border: 1px solid var(--line); border-radius: 14px; padding: 12px; max-height: 80vh; overflow-y: auto; }
+#stopPick .sp-title { font-size: 18px; font-weight: 800; margin-bottom: 8px; }
+#stopResults { list-style: none; margin: 6px 0; padding: 0; }
+#stopResults li { padding: 10px 4px; border-bottom: 1px solid var(--line); }
+#stopResults .gname { display: block; font-weight: 700; font-size: 17px; }
+#stopResults .gdetail { display: block; font-size: 13px; color: #94a3b8; margin-top: 2px; }
+#stopResults .sp-acts { display: flex; gap: 8px; margin-top: 8px; }
+#stopResults .sp-acts .btn { flex: 1; font-size: 16px; padding: 10px 6px; }
+#stopCancel { width: 100%; margin-top: 6px; }
+.stop-icon b { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: #7c3aed; color: #fff;
+  border: 2px solid #fff; font-size: 15px; box-shadow: 0 1px 4px rgba(0,0,0,.5); }

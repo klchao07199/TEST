@@ -280,3 +280,24 @@ export async function findDiversion(current, position, currentAlong, dest, ctx, 
   return best;
 }
 
+
+/**
+ * 多個目的地：依序經過 stops（中途要停的目的地），最後到 dest。
+ * 一樣遵守「不走巷弄」：經過巷弄就在巷弄周圍加中繼點重找，保留原本的停靠順序。
+ * 回傳最好的一條（找不到不經巷弄的，就回傳原本那條，由呼叫端提醒）
+ */
+export async function planWithStops(origin, stops, dest, ctx, deps) {
+  if (!stops.length) {
+    const { best } = await planRoutes(origin, dest, ctx, deps);
+    return best;
+  }
+  const raw = await deps.fetchRoutes([origin, ...stops, dest], { alternatives: 0 });
+  if (!raw?.[0]) return null;
+  const r = evaluate(wrapRoute(raw[0]), ctx);
+  r.stops = stops.length;
+  if (r.alley.valid) return r;
+  const cands = (await alleyAvoidCandidatesVia(r, origin, dest, ctx, deps, stops).catch(() => [])).filter((c) => c.alley.valid);
+  const best = cands.sort(byScore)[0];
+  if (best) best.stops = stops.length;
+  return best || r;
+}

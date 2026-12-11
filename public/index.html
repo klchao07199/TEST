@@ -49,6 +49,7 @@
       <div class="mi"><b id="miniEta">—</b><small>預計抵達</small></div>
       <div class="mi"><b id="miniDist">—</b><small>剩餘距離</small></div>
       <button id="miniMute" class="btn" title="語音開關">🔊</button>
+      <button id="miniMic" class="btn" title="新增目的地">🎤</button>
       <button id="miniStop" class="btn danger">結束</button>
     </div>
     <div id="chips">
@@ -118,6 +119,15 @@
     <span id="compassLbl">車頭朝上</span>
   </div>
   <div id="toast" hidden></div>
+  <!-- 導航中新增目的地 -->
+  <div id="stopPick" hidden>
+    <div class="sp-box">
+      <div class="sp-title">新增目的地（最多 3 個）</div>
+      <div class="row"><input id="stopQ" placeholder="說出或輸入地點" autocomplete="off" /><button id="stopSearch" class="btn primary">搜尋</button></div>
+      <ul id="stopResults"></ul>
+      <button id="stopCancel" class="btn">取消</button>
+    </div>
+  </div>
   <div id="listening" hidden><div class="ring">🎤</div><div id="listenText">請說出目的地…</div><button id="listenStop" class="btn">取消</button></div>
   <button id="recenterBtn" class="btn primary" hidden>📍 回到我的位置</button>
 
