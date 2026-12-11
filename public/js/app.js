@@ -704,6 +704,8 @@ async function startNav(sim) {
     meMarker.setLatLng(ll(S.pos)).addTo(map);
     onPosition(S.pos, S.speedKmh);
   }
+  // 停好車後手機位置不再變動、不會有新的定位通知 → 每 3 秒用最後位置再檢查一次（判斷抵達）
+  if (!sim) S.nav.idleTimer = setInterval(() => S.nav && S.pos && onPosition(S.pos, S.speedKmh), 3000);
   keepAwake();
 }
 
@@ -727,6 +729,7 @@ document.addEventListener('visibilitychange', () => {
 function stopNav({ keepSpeech = false } = {}) {
   if (!S.nav) return;
   clearInterval(S.nav.trafficTimer);
+  clearInterval(S.nav.idleTimer);
   S.nav.sim?.stop();
   S.nav.wakeLock?.release?.();
   S.nav = null;
@@ -813,7 +816,9 @@ function onPosition(p, speedKmh) {
   const r = S.active;
   if (!n || !r) return;
   const pr = projectOnRoute(r.index, p, { seg: n.seg, back: 30, fwd: 400 });
-  if (pr.dist > CONFIG.offRouteMeters) {
+  // 快到目的地（200 m 內）時不重新規劃：常常是開進園區、停車場，跟路線終點差一點
+  const nearDest = Math.min(S.dest ? haversine(p, S.dest) : Infinity, haversine(p, r.index.coords[r.index.coords.length - 1]));
+  if (pr.dist > CONFIG.offRouteMeters && nearDest > 200) {
     n.offCount++;
     if (n.offCount >= 3 && !n.rerouting) reroute(p, '偏離路線，重新規劃');
   } else {
@@ -843,8 +848,14 @@ function onPosition(p, speedKmh) {
   $('eta').textContent = fmtClock(new Date(clock() + remTime * 1000));
   $('curSpeed').textContent = Number.isFinite(speedKmh) ? `${Math.round(speedKmh)}` : '—';
 
-  // 抵達：沿路線剩不到 30 m，或離目的地直線 40 m 內 → 播報後自動結束導航
-  if (remDist < 30 || (S.dest && haversine(p, S.dest) < 40)) {
+  // 抵達判斷（任一成立 → 播報後自動結束導航）：
+  //   1. 沿路線剩不到 30 m，或離目的地／路線終點直線 40 m 內
+  //   2. 離目的地／路線終點 150 m 內，車速低於 12 km/h 持續 8 秒（開進園區、停車場停好）
+  const slow = !Number.isFinite(speedKmh) || speedKmh < 12;
+  if (nearDest < 150 && slow) n.slowSince ??= clock();
+  else n.slowSince = null;
+  const parked = n.slowSince !== null && n.slowSince !== undefined && clock() - n.slowSince >= 8000;
+  if (remDist < 30 || nearDest < 40 || parked) {
     if (n.arrived) return;
     n.arrived = true;
     speak('已抵達目的地，導航結束', { key: 'arrive', minGapMs: 60000 });

@@ -1,4 +1,5 @@
 // OSRM 轉向指示 → 中文
+import { roadLabel } from './roads.js';
 const MOD = {
   left: '左轉',
   right: '右轉',
@@ -14,8 +15,11 @@ const SIDE = { left: '左', 'slight left': '左', 'sharp left': '左', right: '�
 export function roadName(step) {
   const n = step.name || '';
   const ref = step.ref ? step.ref.split(';')[0] : '';
-  if (n && ref && !n.includes(ref)) return `${n}（${ref}）`;
-  return n || ref || '';
+  // 道路代號念成「台3線」「縣129線」「國1」，不要只有數字
+  let label = ref ? roadLabel(ref, n) : '';
+  if (/^[台縣]\d/.test(label)) label += '線';
+  if (n && label && !n.includes(label) && label !== n) return `${n}（${label}）`;
+  return n || label || '';
 }
 
 export function instruction(step) {

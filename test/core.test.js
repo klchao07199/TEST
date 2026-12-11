@@ -467,3 +467,15 @@ test('路線清單最多 5 條', async () => {
   assert.ok(n > 5);
   assert.equal(routes.length, 5);
 });
+
+test('道路代號：省道念台3線、縣道念縣129線', async () => {
+  const { roadLabel } = await import('../public/js/core/roads.js');
+  const { roadName } = await import('../public/js/core/instructions.js');
+  assert.equal(roadLabel('3', '豐勢路二段'), '台3');
+  assert.equal(roadLabel('106乙', '文山路三段'), '縣106乙');
+  assert.equal(roadLabel('191甲', ''), '縣191甲');
+  assert.equal(roadLabel('14甲', ''), '台14甲');
+  assert.equal(roadName({ name: '豐勢路二段', ref: '3' }), '豐勢路二段（台3線）');
+  assert.equal(roadName({ name: '蔣渭水高速公路', ref: '5' }), '蔣渭水高速公路（國5）');
+  assert.equal(roadName({ name: '', ref: '129' }), '縣129線');
+});

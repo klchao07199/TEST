@@ -7,7 +7,12 @@ export function roadLabel(ref, name) {
     const num = r.replace(/^國道?/, '').replace(/號$/, '') || (n.match(/國道\s*(\d+\S?)號?/) || [])[1];
     return num ? `國${num}` : n;
   }
-  if (/^台?\d+[甲乙丙丁戊己]?(線)?$/.test(r)) return `台${r.replace(/^台/, '').replace(/線$/, '')}`;
+  // 純數字代號：1–99 是省道（台3），100 以上是縣道（縣106乙）
+  const m = r.match(/^(台|縣)?(\d+)([甲乙丙丁戊己庚]?)(線)?$/);
+  if (m) {
+    const kind = m[1] || (Number(m[2]) >= 100 ? '縣' : '台');
+    return `${kind}${m[2]}${m[3]}`;
+  }
   if (r) return r; // 縣道、鄉道代號（如 花21）
   return n;
 }
