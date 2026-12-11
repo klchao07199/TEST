@@ -1248,7 +1248,7 @@ function checkCameras() {
   const cams = r.cameras || [];
   const now = clock();
   const camDist = (c) => cameraDistances(c, highwayAt(c.along));
-  for (const a of cameraAlerts(cams, n.along, n.camAnnounced, camDist)) speak(cameraMessage(a.camera, a.distance), { key: 'cam', minGapMs: highwayAt(n.along) ? 0 : 8000 });
+  for (const a of cameraAlerts(cams, n.along, n.camAnnounced, camDist)) speak(cameraMessage(a.camera, a.distance)); // 每支測速照相都要講，不能因為間隔太近被略過
 
   // 區間測速
   n.avgZone ||= {};
@@ -1264,8 +1264,8 @@ function checkCameras() {
   const rule = overSpeedRule(highwayAt(n.along));
   const over = isOver(watchSpeed, limit);
   const warn = isOver(watchSpeed, (limit || 0) + rule.margin); // 市區超過 5 公里以上才出聲
-  // 市區：超速只把提示框變紅，不嗶聲、不講話（使用者要求市區只講轉彎與測速）
-  if (warn && highwayAt(n.along) && now - (n.overAt || 0) > rule.repeatMs) {
+  // 接近測速照相時超速：市區、高速公路都要嗶聲＋語音（市區超過 5 公里以上、15 秒提醒一次）
+  if (warn && now - (n.overAt || 0) > rule.repeatMs) {
     n.overAt = now;
     beep(2);
     speak(zone ? `平均車速超過限速${limit}，請減速` : `超速，限速${limit}`, { urgent: true });
