@@ -2,7 +2,7 @@
 // 路況、路線、天氣等即時資料一律走網路，不快取。
 // 整包更新：新版的所有程式檔（SHELL）一起下載完才切換，App 只用同一版的檔案，
 // 不會出現「一部分新、一部分舊」而整個 App 啟動失敗。
-const VERSION = 'f14-v54';
+const VERSION = 'f14-v55';
 // 以 sw.js 所在位置為根（網站放在子目錄也能用，例如 GitHub Pages 的 /TEST/）
 const BASE = new URL('./', self.location).pathname;
 const SHELL = [
@@ -38,6 +38,7 @@ const SHELL = [
   './js/core/poi.js',
   './js/core/basemap.js',
   './js/core/gmaps.js',
+  './img/f14-jet.svg',
   './data/hw-points.json',
   './js/core/xml.js',
   './js/services/api.js',

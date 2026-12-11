@@ -87,11 +87,11 @@ const layers = {
   cams: L.layerGroup().addTo(map),
 };
 const DOT_ICON = L.divIcon({ className: '', html: '<div class="me-icon"></div>', iconSize: [22, 22] });
-// 導航中：黃色箭頭（指向行進方向），跟藍色路線明顯區隔
+// 導航中：寫實 F-14 戰鬥機（機頭指向行進方向）
 const NAV_ICON = L.divIcon({
   className: '',
-  html: '<div class="me-nav"><svg viewBox="0 0 40 40" width="40" height="40"><circle cx="20" cy="20" r="18" fill="#0f172a" fill-opacity=".55"/><path d="M20 5 L31 32 L20 26 L9 32 Z" fill="#facc15" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/></svg></div>',
-  iconSize: [40, 40],
+  html: '<div class="me-nav"><img src="img/f14-jet.svg" width="60" height="60" alt="" draggable="false" /></div>',
+  iconSize: [60, 60],
 });
 const meMarker = L.marker([0, 0], { icon: DOT_ICON, zIndexOffset: 1000, interactive: false });
 let northUp = localStorage.getItem('f14-northup') === '1';
