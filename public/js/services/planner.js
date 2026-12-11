@@ -2,7 +2,7 @@
 // 也負責「繞過壅塞」：在壅塞點兩側加中繼點，逼出不同路線。
 import { routeRoads } from '../core/roads.js';
 import { buildRouteIndex, setDurations, bearingAtAlong, pointAtAlong, offsetPoint, timeAtAlong, haversine, bearing as bearingOf } from '../core/geo.js';
-import { analyzeAlleys } from '../core/alley.js';
+import { analyzeAlleys, limitAlleyAccess } from '../core/alley.js';
 import { matchVDsToRoute, congestionZones, markForming, matchIncidents, matchNotices, divergenceAlong, matchETagSegments } from '../core/traffic.js';
 import { predictedDurations, speedSlope } from '../core/predict.js';
 import { traceMatches } from '../core/trace.js';
@@ -171,6 +171,8 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [], budgetMs 
   const top = routes.filter(usable).sort(byScore).slice(0, 2);
   const detours = await within(Promise.all(top.filter((r) => r.zones.length).map((r) => detourCandidates(r, origin, dest, ctx, deps).catch(() => []))));
   for (const d of detours) routes.push(...d);
+  // 目的地（或起點）在巷子裡：只能走必要的那段巷弄，不能提早鑽巷子繞塞車
+  limitAlleyAccess(routes);
   const seen = new Map();
   routes = routes.filter((r) => {
     const k = routeKey(r);
@@ -194,7 +196,18 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [], budgetMs 
   const bestT = okList.length ? routeScore(okList[0]) : Infinity;
   const badOne = routes.find((r) => !okList.includes(r) && !okAll.includes(r) && routeScore(r) < bestT);
   // 最多只放最好的 3 條；說明用的巷弄路線只在好路線不到 3 條時才補上
-  routes = [...okList, ...(badOne && okList.length < MAX_ROUTES ? [badOne] : [])];
+  // 起點或目的地在巷子裡、又找不到完全不經其他巷弄的路：仍要能導航 → 選經過巷弄最少的那條，並標示提醒
+  // （只在「完全沒有可走路線」時才用；一般情況絕不為了繞塞車走巷弄）
+  if (!okAll.length) {
+    const forced = routes
+      .filter((r) => r.alley.accessMeters > 0 && !r.alley.detour)
+      .sort((a, b) => a.alley.alleyMeters - b.alley.alleyMeters || byScore(a, b))[0];
+    if (forced) {
+      forced.alley = { ...forced.alley, valid: true, forced: true };
+      okList.push(forced);
+    }
+  }
+  routes = [...okList, ...(badOne && !okList.includes(badOne) && okList.length < MAX_ROUTES ? [badOne] : [])];
   // 你指定經過點的那條一定保留
   const via = routes.find((r) => r.via);
   routes = routes.slice(0, MAX_ROUTES);

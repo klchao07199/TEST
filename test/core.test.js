@@ -652,3 +652,40 @@ test('天氣語音：只念溫度、風速、下雨；特殊天氣才多講', as
   assert.match(weatherSpeech({ temp: 26, wind: 70, gust: 110, rain: 25, code: 65 }), /特殊天氣：颱風等級強風，陣風110公里、豪大雨/);
   for (const t of [nice]) assert.doesNotMatch(t, /注意|小心|平安|夜間|體感/);
 });
+
+test('巷弄：目的地在巷子裡要能導航，繞塞車鑽巷子不行', async () => {
+  const { limitAlleyAccess } = await import('../public/js/core/alley.js');
+  const st = (name, distance = 100) => ({ name, distance, maneuver: { type: 'turn' } });
+  const mk = (...legs) => ({ legs: legs.map((names) => ({ steps: names.map((n) => (typeof n === 'string' ? st(n) : n)) })) });
+  // 巷子裡沒有路名的小段，不能讓進巷子那段被誤判成違規
+  const inLane = analyzeAlleys(mk(['中山路', '中山路100巷', '', '中山路100巷5弄']));
+  assert.equal(inLane.valid, true);
+  assert.equal(inLane.accessMeters, 200);
+  // 中途目的地在巷子裡：進出那個巷子也算接駁
+  const viaLane = analyzeAlleys(mk(['中山路', '民生路20巷'], ['民生路20巷', '民生路', '五權路']));
+  assert.equal(viaLane.valid, true);
+  // 兩條大路之間鑽巷子：一樣違規
+  assert.equal(analyzeAlleys(mk(['中山路', '', '延吉街100巷', '敦化南路'])).valid, false);
+  // 目的地在巷子裡，但有一條提早鑽巷子繞塞車（多走 600 m 巷弄）→ 不可走
+  const direct = { alley: analyzeAlleys(mk(['五權路', '中山路', '中山路100巷'])) };
+  const sneaky = { alley: analyzeAlleys(mk(['五權路', '五權路8巷', st('公園路3巷', 500), '中山路100巷'])) };
+  assert.equal(sneaky.alley.valid, true, '單看自己，結尾的巷弄都算接駁');
+  limitAlleyAccess([direct, sneaky]);
+  assert.equal(direct.alley.valid, true);
+  assert.equal(sneaky.alley.valid, false);
+  assert.ok(sneaky.alley.violations.includes('進出巷弄時多繞巷子'));
+});
+
+test('巷弄：目的地在巷子裡又沒有完全不經巷弄的路，仍要規劃出路線', async () => {
+  const st = (name, distance = 500) => ({ name, distance, maneuver: { type: 'turn' }, intersections: [] });
+  const fake = (names) => ({
+    distance: 2000, duration: 300, weight: 300,
+    geometry: { type: 'LineString', coordinates: [[120.68, 24.14], [120.685, 24.145], [120.69, 24.15]] },
+    legs: [{ steps: names.map((n) => st(n)), distance: 2000, duration: 300 }],
+  });
+  const deps = { fetchRoutes: async (pts) => (pts.length === 2 ? [fake(['五權路', '民權路10巷', '中山路', '中山路100巷'])] : []) };
+  const { planRoutes } = await import('../public/js/services/planner.js');
+  const { best } = await planRoutes([120.68, 24.14], [120.69, 24.15], { now: Date.now() }, deps, { budgetMs: 500 });
+  assert.ok(best, '有路線可以導航');
+  assert.equal(best.alley.forced, true);
+});

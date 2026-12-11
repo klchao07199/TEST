@@ -994,6 +994,7 @@ async function plan() {
       toast(msg, 9000);
       speak(msg);
     }
+    if (best?.alley.forced) toast('目的地在巷子裡：找不到完全不經其他巷弄的路，已選巷弄最少的路線', 8000);
     if (!best) {
       const msg = '找不到不經過巷弄的路線，請改選附近大馬路上的地點';
       toast(msg, 8000);
@@ -1045,6 +1046,8 @@ function renderRoutes() {
     div.className = `route${r === S.active ? ' sel' : ''}${r.alley.valid ? '' : ' bad'}`;
     const delay = r.trafficDuration - r.baseDuration;
     const tags = [];
+    if (r.alley.forced) tags.push(`<span class="tag">⚠️ 目的地在巷子裡，找不到完全不經其他巷弄的路，已選巷弄最少的：${esc(r.alley.violations.slice(0, 2).join('、'))}</span>`);
+    else if (r.alley.accessMeters > 0) tags.push(`<span class="tag">起點／目的地在巷子裡：只走進出的那段巷弄</span>`);
     if (!r.alley.valid) tags.push(`<span class="tag red">經過巷弄：${esc(r.alley.violations.slice(0, 2).join('、'))}（不採用）</span>`);
     else tags.push('<span class="tag green">無巷弄</span>');
     if (r.alley.accessMeters > 0) tags.push(`<span class="tag">起訖點巷弄接駁 ${Math.round(r.alley.accessMeters)} m</span>`);
