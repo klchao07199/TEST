@@ -126,6 +126,24 @@ const parseBBox = (q) => {
   return b.length === 4 && b.every(Number.isFinite) ? b : null;
 };
 
+// Google 地圖分享短網址 → 跳轉後的完整網址（只讀跳轉位置，不讀 Google 頁面、不儲存）
+const GMAPS_SHORT = /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/kgs)\//i;
+async function resolveGmaps(u) {
+  if (!GMAPS_SHORT.test(u)) return [400, { error: '只接受 Google 地圖分享連結' }];
+  try {
+    for (let i = 0; i < 3; i++) {
+      const r = await fetch(u, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
+      const loc = r.headers.get('location');
+      if (!loc) return [502, { error: `短網址沒有跳轉（${r.status}）` }];
+      u = new URL(loc, u).href;
+      if (!GMAPS_SHORT.test(u)) return [200, { url: u }];
+    }
+    return [502, { error: '跳轉太多次' }];
+  } catch (e) {
+    return [502, { error: String(e.message || e) }];
+  }
+}
+
 const api = {
   '/api/status': async () => ({
     source: source.name,
@@ -156,6 +174,7 @@ const api = {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
+    if (url.pathname === '/api/gmaps') return sendJSON(res, ...(await resolveGmaps(url.searchParams.get('u') || '')));
     const handler = api[url.pathname];
     if (handler) {
       if (url.pathname === '/api/status') return sendJSON(res, 200, await handler());

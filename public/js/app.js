@@ -8,6 +8,7 @@ import { weatherSpeech, specialWeather } from './core/weather-codes.js';
 import { pickHighwayPreferred, hwPointsFromData } from './core/highway.js';
 import { parseFuel, parseParking, nearby, alongRoute } from './core/poi.js';
 import { BASEMAPS, BASEMAP_CHOICES, isNight, resolveBasemap } from './core/basemap.js';
+import { findGoogleMapsUrl, parseGoogleMapsUrl, sharedTitle } from './core/gmaps.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
 import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.js';
 import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tunnelLaneReport, tunnelCameras } from './core/tunnel.js';
@@ -412,6 +413,7 @@ $('pickOk').onclick = () => {
 function setDest(p, name) {
   S.dest = p;
   S.vias = [];
+  S.viaMust = false;
   S.stops = [];
   drawStopMarkers();
   renderVias();
@@ -607,7 +609,65 @@ $('dest').addEventListener('focus', () => {
   if (!S.nav && !$('dest').value.trim() && loadPlaces().length) showPlaces();
 });
 
-$('searchBtn').onclick = () => search('dest', setDest);
+// ---------------------------------------------------------------- 貼上 Google 地圖
+// Google 地圖 App →「分享」→「複製」→ 在目的地欄位長按「貼上」：自動設好目的地（路線規劃的經過點也帶進來）並規劃
+let gmapsBusy = false;
+async function importGoogleMaps(text) {
+  const found = findGoogleMapsUrl(text);
+  if (!found || gmapsBusy) return false;
+  gmapsBusy = true;
+  const title = sharedTitle(text);
+  try {
+    toast('讀取 Google 地圖連結…', 4000);
+    const url = found.short ? await api.resolveGoogleShort(found.url) : found.url;
+    const parsed = parseGoogleMapsUrl(url);
+    if (!parsed) throw new Error('看不懂這個連結');
+    // 沒有座標的地點（只有地名或地址）：用 F14 自己的地名搜尋找
+    const pts = [];
+    for (const x of parsed.points.slice(-(MAX_DESTS + 1))) {
+      if (x.p) {
+        pts.push(x);
+        continue;
+      }
+      const r = (await api.geocode(x.name, S.pos).catch(() => []))[0];
+      if (!r) throw new Error(`找不到「${x.name}」`);
+      pts.push({ name: x.name || r.name, p: [r.lon, r.lat] });
+    }
+    const last = pts[pts.length - 1];
+    const name = parsed.kind === 'place' && title && /^Google 地圖地點/.test(last.name) ? title : last.name;
+    $('results').hidden = true;
+    setDest(last.p, name);
+    S.vias = pts.slice(0, -1).map((x) => x.p);
+    S.viaMust = S.vias.length > 0;
+    renderVias();
+    map.setView(ll(last.p), Math.max(map.getZoom(), 15));
+    toast(S.vias.length ? `已帶入 Google 地圖路線：經過 ${S.vias.length} 個地點，到 ${name}（從你現在的位置出發）` : `已設定目的地：${name}`, 6000);
+    if (here()) plan();
+  } catch (e) {
+    // 連結讀不到：改用分享文字裡的店名查
+    if (title) {
+      $('dest').value = title;
+      toast(`Google 連結讀不到（${e.message}），改用名稱「${title}」搜尋`, 6000);
+      search('dest', setDest);
+    } else {
+      $('dest').value = '';
+      toast(`Google 連結讀不到：${e.message}`, 6000);
+    }
+  } finally {
+    gmapsBusy = false;
+  }
+  return true;
+}
+const searchDest = async () => (await importGoogleMaps($('dest').value)) || search('dest', setDest);
+$('searchBtn').onclick = searchDest;
+$('dest').addEventListener('paste', (e) => {
+  const t = e.clipboardData?.getData('text') || '';
+  if (!findGoogleMapsUrl(t)) return;
+  e.preventDefault();
+  $('dest').value = sharedTitle(t) || 'Google 地圖連結';
+  $('dest').blur();
+  importGoogleMaps(t);
+});
 
 // ---------------------------------------------------------------- 語音輸入目的地
 // 有內建語音辨識（Safari）就直接聽；沒有的話（部分主畫面 App 模式）改用鍵盤上的麥克風聽寫
@@ -784,7 +844,7 @@ $('stopSearch').onclick = () => searchStops($('stopQ').value);
 $('stopQ').addEventListener('keydown', (e) => e.key === 'Enter' && searchStops($('stopQ').value));
 $('stopCancel').onclick = closeStopPick;
 
-$('dest').addEventListener('keydown', (e) => e.key === 'Enter' && search('dest', setDest));
+$('dest').addEventListener('keydown', (e) => e.key === 'Enter' && searchDest());
 $('origin').addEventListener('keydown', (e) => e.key === 'Enter' && search('origin', setOrigin));
 $('origin').addEventListener('input', () => {
   if (!$('origin').value.trim()) {
@@ -832,6 +892,7 @@ function renderVias() {
   if (S.vias.length)
     $('viaClear').onclick = () => {
       S.vias = [];
+      S.viaMust = false;
       renderVias();
       plan();
     };
@@ -964,7 +1025,8 @@ function lateTraffic(planId) {
   if (hw) hw.hwPreferred = true;
   const best = hw || usable.sort((a, b) => routeScore(a) - routeScore(b))[0];
   const before = S.active;
-  if (best && before && best !== before && (hw || routeScore(best) < routeScore(before) - 60)) {
+  const keepVia = S.viaMust && before?.via; // Google 帶進來的經過點：不改走不經過它們的路
+  if (!keepVia && best && before && best !== before && (hw || routeScore(best) < routeScore(before) - 60)) {
     S.active = best;
     S.routes = [best, ...S.routes.filter((r) => r !== best)];
     toast(hw ? '即時路況已更新，重新選了走國道最多的路線' : '即時路況已更新，改選比較快的路線', 5000);
@@ -994,6 +1056,12 @@ async function plan() {
     const { routes, best } = await planRoutes(from, S.dest, S.ctx, deps, { vias: S.vias, budgetMs: Math.max(2500, 9000 - (Date.now() - t0)) });
     S.routes = routes.map(decorate);
     S.active = best;
+    // 從 Google 地圖帶進來的經過點是你要去的地方：一定走經過它們的那條
+    const mustVia = S.viaMust && S.vias.length ? S.routes.find((r) => r.via) : null;
+    if (mustVia) {
+      S.routes = [mustVia, ...S.routes.filter((r) => r !== mustVia)];
+      S.active = mustVia;
+    }
     const planId = (S.planId = (S.planId || 0) + 1);
     const redecorate = () => {
       if (S.planId !== planId) return; // 已重新規劃
@@ -1122,7 +1190,7 @@ function renderRoutes() {
     if (r.hwMeters >= 1000) tags.push(`<span class="tag${r.hwPreferred ? ' green' : ''}">國道／快速道路 ${(r.hwMeters / 1000).toFixed(r.hwMeters < 10000 ? 1 : 0)} 公里</span>`);
     if (r.hovNotice) tags.push('<span class="tag orange">看板/公告提到高乘載，請留意</span>');
     const roads = routeSummary(r.raw);
-    div.innerHTML = `<span class="t">${fmtDur(r.trafficDuration)}</span>　${fmtDist(r.raw.distance)}${i === 0 && r.alley.valid ? (r.hwPreferred ? `　★國道優先${r.trafficDuration > minT + 59 ? `（多 ${fmtDur(r.trafficDuration - minT)}）` : ''}` : r.trafficDuration <= minT + 1 ? '　★最快' : '　★推薦（避開塞車）') : ''}${r === S.active ? '　✔ 已選' : ''}${roads ? `<div class="roads">${esc(roads)}</div>` : ''}<div class="tags">${tags.join('')}</div>`;
+    div.innerHTML = `<span class="t">${fmtDur(r.trafficDuration)}</span>　${fmtDist(r.raw.distance)}${i === 0 && r.via && S.viaMust ? `　★照 Google 路線（經過 ${S.vias.length} 個地點）` : i === 0 && r.alley.valid ? (r.hwPreferred ? `　★國道優先${r.trafficDuration > minT + 59 ? `（多 ${fmtDur(r.trafficDuration - minT)}）` : ''}` : r.trafficDuration <= minT + 1 ? '　★最快' : '　★推薦（避開塞車）') : ''}${r === S.active ? '　✔ 已選' : ''}${roads ? `<div class="roads">${esc(roads)}</div>` : ''}<div class="tags">${tags.join('')}</div>`;
     div.onclick = () => {
       if (!r.alley.valid) return toast('此路線經過巷弄，依設定不採用');
       if (r.hovBlocked && S.routes.some((x) => x.alley.valid && !x.hovBlocked))

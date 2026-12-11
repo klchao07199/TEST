@@ -424,3 +424,10 @@ export async function fetchGovCameras(bbox) {
     return [];
   }
 }
+
+/** Google 地圖分享短網址 → 完整網址（經過 F14 後端讀跳轉位置；不儲存） */
+export async function resolveGoogleShort(u) {
+  const j = await getJSON(`api/gmaps?u=${encodeURIComponent(u)}`, { timeout: 10000 });
+  if (!j?.url) throw new Error(j?.error || '短網址讀不到');
+  return j.url;
+}

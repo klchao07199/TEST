@@ -789,3 +789,40 @@ test('巷弄：開「可以走巷弄」時，經過巷弄比較快就選巷弄�
   const off = await planRoutes(o, d, { now: Date.now() }, deps);
   assert.equal(off.best.raw.duration, 600, '關掉 → 不走巷弄');
 });
+
+test('Google 地圖連結：地點、路線規劃（真實分享連結格式）', async () => {
+  const { findGoogleMapsUrl, parseGoogleMapsUrl, sharedTitle, isGoogleShortUrl } = await import('../public/js/core/gmaps.js');
+  // iPhone 分享出來的文字：店名＋短網址
+  const shared = 'Nonbiri Coffee Shop\nhttps://maps.app.goo.gl/i7AkrGPieYNHVXbn6';
+  assert.deepEqual(findGoogleMapsUrl(shared), { url: 'https://maps.app.goo.gl/i7AkrGPieYNHVXbn6', short: true });
+  assert.equal(sharedTitle(shared), 'Nonbiri Coffee Shop');
+  assert.ok(isGoogleShortUrl('https://maps.app.goo.gl/abc'));
+  assert.ok(!isGoogleShortUrl('https://evil.example/maps.app.goo.gl/'));
+  assert.equal(findGoogleMapsUrl('隨便打的字 https://example.com/x'), null);
+  // 短網址跳轉後的地點網址：用圖釘座標 !3d!4d，不用畫面中心 @
+  const a = parseGoogleMapsUrl('https://www.google.com.tw/maps/place/Always+Day+One+Cafe/@25.081314,121.5427652,17z/data=!3m1!4b1!4m6!3m5!1s0x3442ad25ac559483:0xe45d470a92170d67!8m2!3d25.081314!4d121.5453401!16s%2Fg%2F11sqvq3k1h?q=always+day+one&entry=tts');
+  assert.equal(a.kind, 'place');
+  assert.equal(a.points[0].name, 'Always Day One Cafe');
+  assert.deepEqual(a.points[0].p, [121.5453401, 25.081314]);
+  // 路線規劃（地名＋data 座標）：第一個是起點不用，目的地用 data 裡的座標
+  const d = parseGoogleMapsUrl('https://www.google.com/maps/dir/%E5%8F%B0%E4%B8%AD%E8%BB%8A%E7%AB%99/%E9%80%A2%E7%94%B2%E5%A4%A7%E5%AD%B8/@24.16,120.66,13z/data=!4m14!4m13!1m5!1m1!1s0x1:0x2!2m2!1d120.6853!2d24.1373!1m5!1m1!1s0x3:0x4!2m2!1d120.6467!2d24.1789!3e0');
+  assert.equal(d.kind, 'dir');
+  assert.equal(d.points.length, 1);
+  assert.equal(d.points[0].name, '逢甲大學');
+  assert.deepEqual(d.points[0].p, [120.6467, 24.1789]);
+  // 起點是「我的位置」（沒有 data 座標）＋經過點＋目的地
+  const d2 = parseGoogleMapsUrl('https://www.google.com/maps/dir//%E4%B8%AD%E5%8F%8B%E7%99%BE%E8%B2%A8/%E5%BD%B0%E5%8C%96%E8%BB%8A%E7%AB%99/data=!4m13!4m12!1m0!1m5!1m1!1s0x5:0x6!2m2!1d120.685!2d24.152!1m5!1m1!1s0x7:0x8!2m2!1d120.538!2d24.081!3e0');
+  assert.deepEqual(d2.points.map((x) => x.name), ['中友百貨', '彰化車站']);
+  assert.deepEqual(d2.points[1].p, [120.538, 24.081]);
+  // 官方 api=1 格式（含經過點、座標與地址混用）
+  const d3 = parseGoogleMapsUrl('https://www.google.com/maps/dir/?api=1&origin=37.10128333%2C-111.873205&destination=36.876343%2C-111.5028016&waypoints=36.93792667%2C-111.49687667%7C1501+Coppermine+Rd%2C+Page%2C+AZ+86040&travelmode=driving');
+  assert.equal(d3.points.length, 3);
+  assert.deepEqual(d3.points[0].p, [-111.49687667, 36.93792667]);
+  assert.equal(d3.points[1].name, '1501 Coppermine Rd, Page, AZ 86040');
+  assert.equal(d3.points[1].p, null);
+  assert.deepEqual(d3.points[2].p, [-111.5028016, 36.876343]);
+  // 只有搜尋文字（沒有座標）：交給 F14 查地名
+  const s = parseGoogleMapsUrl('https://maps.google.com/?q=%E5%8F%B0%E4%B8%AD%E5%B8%82%E6%94%BF%E5%BA%9C');
+  assert.deepEqual(s.points[0], { name: '台中市政府', p: null });
+  assert.deepEqual(parseGoogleMapsUrl('https://maps.google.com/?q=24.16,120.64').points[0].p, [120.64, 24.16]);
+});

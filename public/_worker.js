@@ -2,6 +2,7 @@
 //   - 靜態網頁由 Cloudflare 直接提供（public/）
 //   - /raw/...：轉送交通部公開 XML 原檔（不解析，手機自己解析；免費方案 CPU 時間很短）
 //   - /api/osm：轉送 OpenStreetMap 隧道與測速查詢（不儲存任何查詢；快取只存在使用者手機）
+//   - /api/gmaps：Google 地圖分享短網址 → 讀出它跳轉到哪個網址（不開 Google 頁面、不儲存任何東西）
 //   - /api/status：告訴手機目前是 Cloudflare 版
 
 // 與 public/js/core/osm.js 的 overpassQuery 相同（本檔不能 import，Cloudflare Pages 直接執行；測試會比對兩者一致）
@@ -70,6 +71,22 @@ async function osm(url) {
   }
 }
 
+// 與 public/js/core/gmaps.js 的 isGoogleShortUrl 相同（只接受 Google 地圖短網址，不能拿來轉任意網址）
+const GMAPS_SHORT = /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/kgs)\//i;
+async function gmaps(url) {
+  let u = url.searchParams.get('u') || '';
+  if (!GMAPS_SHORT.test(u)) return json({ error: '只接受 Google 地圖分享連結' }, 400);
+  // 最多跟 3 次跳轉，拿到完整的 Google 地圖網址就停（只讀跳轉位置，不讀 Google 頁面內容）
+  for (let i = 0; i < 3; i++) {
+    const r = await fetch(u, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
+    const loc = r.headers.get('location');
+    if (!loc) return json({ error: `短網址沒有跳轉（${r.status}）` }, 502);
+    u = new URL(loc, u).href;
+    if (!GMAPS_SHORT.test(u)) return json({ url: u });
+  }
+  return json({ error: '跳轉太多次' }, 502);
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -77,6 +94,7 @@ export default {
     try {
       if (p === '/api/status') return json({ edge: true, source: '高速公路局 + 公路局', live: true, cameras: 0 });
       if (p === '/api/osm') return await osm(url);
+      if (p === '/api/gmaps') return await gmaps(url);
       const m = /^\/raw\/(fw|thb|thbcctv|moi)\/(.+)$/.exec(p);
       if (m) return await raw(m[1], m[2]);
       if (p.startsWith('/api/')) return json({ error: 'Cloudflare 版不提供此功能' }, 404);
