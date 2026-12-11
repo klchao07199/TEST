@@ -39,9 +39,10 @@ select { padding: 10px; border-radius: 10px; background: #1e293b; color: var(--t
 #results li.place .pdel { flex: none; background: none; border: 1px solid var(--line); color: #94a3b8; border-radius: 8px; width: 34px; height: 30px; font-size: 14px; }
 
 #weather { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.wx { background: #1e293b; border-radius: 10px; padding: 6px 10px; font-size: 13px; line-height: 1.35; }
-.wx .lbl { display: block; color: var(--muted); font-size: 11px; }
-.wx .hint { display: block; color: var(--yellow); font-size: 12px; }
+.wx { background: #1e293b; border-radius: 10px; padding: 6px 10px; font-size: 16px; line-height: 1.35; }
+.wx .lbl { display: block; color: var(--muted); font-size: 13px; }
+.wx .hint { display: block; color: var(--yellow); font-size: 14px; }
+.wx b { font-size: 18px; }
 #chips { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 .chip { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: #1e293b; border: 1px solid var(--line); color: var(--muted); }
 .chip.live { color: #bbf7d0; border-color: #166534; }

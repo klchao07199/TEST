@@ -166,6 +166,7 @@ async function refreshWeather() {
     try {
       const w = await api.fetchWeather(p);
       $('wxHere').querySelector('.val').innerHTML = wxHTML(w.now);
+      S.wxHere = w.now;
     } catch {
       $('wxHere').querySelector('.val').textContent = '天氣暫時無法取得，30 秒後重試';
       clearTimeout(refreshWeather.retry);
@@ -182,12 +183,45 @@ async function refreshWeather() {
       const lbl = $('wxDest').querySelector('.lbl');
       lbl.textContent = r ? `目的地（${fmtClock(arrive)} 抵達時）` : '目的地（目前）';
       $('wxDest').querySelector('.val').innerHTML = wxHTML(at);
+      S.wxDest = at;
+      S.wxDestArrive = r ? arrive : null;
     } catch {
       $('wxDest').querySelector('.val').textContent = '天氣暫時無法取得';
     }
   }
 }
 setInterval(refreshWeather, CONFIG.weatherRefreshMs);
+
+/** 天氣念給你聽：跟畫面同樣的四項（天氣與溫度、下雨、風、第四項提醒） */
+function wxSpeech(w) {
+  if (!w) return '';
+  const say = (t) =>
+    String(t)
+      .replace(/(\d+)\+\s*km/g, '$1公里以上')
+      .replace(/km\/h/g, '公里')
+      .replace(/\bkm\b/g, '公里')
+      .replace(/°C/g, '度')
+      .replace(/[：:]/g, '，');
+  const rain = w.rain > 0 ? '正在下雨' : '沒下雨';
+  const prob = Number.isFinite(w.precipProb) ? `，降雨機率${w.precipProb}%` : '';
+  const extra = w.extra ? `，${say(w.extra.text).replace(/（(\d+)%）/, '，機率$1%')}` : '';
+  return `${w.text}${w.temp}度，${rain}${prob}，風速${w.wind}公里${extra}。`;
+}
+
+/** 開始導航時念一次天氣（出發地＋目的地抵達時） */
+async function announceWeather() {
+  const n = S.nav;
+  if (!n || n.wxSpoken) return;
+  n.wxSpoken = true;
+  await refreshWeather().catch(() => {});
+  if (S.nav !== n) return;
+  const parts = [];
+  if (S.wxHere) parts.push(`天氣，目前位置：${wxSpeech(S.wxHere)}`);
+  const t = S.wxDestArrive;
+  const clockSay = t ? `${new Date(t.getTime() + 8 * 3600_000).getUTCHours()}點${String(new Date(t.getTime() + 8 * 3600_000).getUTCMinutes()).padStart(2, '0')}分` : '';
+  if (S.wxDest) parts.push(`目的地${t ? `${clockSay}抵達時` : ''}：${wxSpeech(S.wxDest)}`);
+  if (parts.length) speak(parts.join(''));
+}
 
 // ---------------------------------------------------------------- 搜尋目的地
 async function search(inputId, onPick) {
@@ -692,6 +726,7 @@ async function startNav(sim) {
   $('navView').hidden = false;
   $('top').querySelectorAll('.row, #results').forEach((el) => (el.hidden = true));
   speak(`開始導航，全程${fmtDist(S.active.raw.distance)}，約${fmtDur(S.active.trafficDuration)}。已避開巷弄。`);
+  announceWeather();
   S.nav.trafficTimer = setInterval(trafficTick, sim ? CONFIG.trafficRefreshMs / Number($('simSpeed').value) : CONFIG.trafficRefreshMs);
   meMarker.setIcon(NAV_ICON);
   S.nav.follow = true;
