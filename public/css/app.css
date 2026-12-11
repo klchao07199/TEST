@@ -161,3 +161,29 @@ body.picking #compass { display: none; }
 .wx { min-width: 0; overflow-wrap: anywhere; }
 .wx .wxi { display: block; white-space: normal; margin-right: 0; }
 @media (max-width: 360px) { .wx { font-size: 17px; padding: 6px 8px; } .wx b { font-size: 19px; } .wx .arr { font-size: 17px; } }
+
+/* 大螢幕 iPhone（11 Pro Max、XS Max、Plus、Pro Max 系列，寬 ≥ 414 px）：
+   開車時要看的字與按鈕放大，善用多出來的空間 */
+@media (min-width: 410px) {
+  #nextTurn { font-size: 26px; gap: 12px; }
+  #nextDist { font-size: 30px; }
+  #navStats { margin-top: 10px; }
+  #navStats b { font-size: 24px; }
+  #navStats small { font-size: 13px; }
+  .actions { flex-wrap: nowrap; }
+  .actions .btn { flex: 1 1 auto; font-size: 17px; padding: 12px 8px; min-height: 50px; white-space: nowrap; }
+  .actions select { flex: none; font-size: 17px; padding: 0 6px; min-height: 50px; }
+  #stopBtn, #muteBtn { font-size: 18px; min-height: 52px; }
+  .route { font-size: 16px; padding: 10px 12px; }
+  .route .t { font-size: 22px; }
+  .route .roads { font-size: 15px; }
+  .tag { font-size: 13px; }
+  .hovopt { font-size: 15px; }
+  #top input, #top .btn { font-size: 17px; }
+  #camBadge { font-size: 18px; }
+  #tunnel { font-size: 16px; width: min(340px, calc(100% - 20px)); }
+  #alert { font-size: 17px; }
+  #toast { font-size: 16px; }
+  #compass svg { width: 46px; height: 46px; }
+  #compass { width: 46px; }
+}
