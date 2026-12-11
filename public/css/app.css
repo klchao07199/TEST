@@ -153,10 +153,8 @@ body.picking #sheet, body.picking #weather, body.picking #chips, body.picking #r
 .hovopt input { width: 20px; height: 20px; flex: none; margin: 0; padding: 0; }
 
 /* 導航中自己的位置：黃色箭頭 */
-.me-nav { width: 64px; height: 64px; transition: transform .4s ease; filter: drop-shadow(0 0 1.3px #fff) drop-shadow(0 0 1.3px #fff) drop-shadow(0 2px 4px rgba(0,0,0,.7)); }
-.me-nav svg { display: block; pointer-events: none; }
-/* 機翼收放：平滑轉動（約 1 秒） */
-.jet .wing { transform-box: view-box; transform-origin: 0 0; transition: transform 1s ease; }
+.me-nav { width: 60px; height: 60px; transition: transform .4s ease; filter: drop-shadow(0 0 1.3px #fff) drop-shadow(0 0 1.3px #fff) drop-shadow(0 2px 4px rgba(0,0,0,.7)); }
+.me-nav img { display: block; width: 60px; height: 60px; pointer-events: none; }
 #recenterBtn { position: fixed; z-index: 1100; right: 12px; bottom: calc(38vh + 12px); box-shadow: 0 2px 8px rgba(0,0,0,.5); }
 
 /* 指北針：跟著地圖轉，紅針永遠指真北；點一下切換車頭朝上／北方朝上 */

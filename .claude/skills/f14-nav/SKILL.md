@@ -28,7 +28,7 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
 - **語音**：市區只講「轉彎（150 m 前一次）」與「測速照相（250 m 前一次、超速 5 km/h 以上嗶聲＋語音）」；其他（施工、塞車、隧道、重新規劃）市區只顯示文字。高速公路／快速道路／交流道維持多次提醒（`public/js/core/voice.js`）。
 - **導航中新增目的地**：資訊條右上 🎤（`#miniMic`）→ 說出地點 →「先去這裡」（插在前面）或「最後再去」（原目的地變中途）；目的地總共最多 3 個（`S.stops` + `S.dest`），用 `planWithStops` 依序重新規劃（一樣不走巷弄）。中途抵達以 OSRM 每段路（leg）終點里程判斷，播「已抵達第 N 個目的地…」，最後一個才結束導航；有中途目的地時不另找繞塞車替代路線。
 - **背景音樂**：開關「🎵 播報時暫停音樂，說完自動恢復」（預設開，存 `f14-music-resume`）→ `navigator.audioSession.type = 'transient-solo'`；關掉用 `auto`。提示音的 AudioContext 不用時要 `suspend()`，否則其他 App 的音樂停住不會恢復。iOS 上這個模式有已知問題（WebKit bug 264473），容器裡無法驗證，要請使用者實機回報。
-- **導航游標**：F-14 可變後掠翼戰鬥機（`public/js/core/jet.js`，原創繪製的 inline SVG，64 px，機頭朝上＝行進方向）。機翼後掠角跟車速：時速 ≤50 全張開 20°、50～100 線性後收、100 收一半 44°、超過 100 收到 F-14 最大 68°（`sweepForSpeed`），CSS 1 秒平滑轉動。`window.__f14.setJetSweep(kmh)` 可測。之前試過熊貓卡通（太可愛被退）、Saab Gripen 外形（使用者給照片；照片有版權不能直接用）。
+- **導航游標**：v58 版雙座三角翼戰鬥機 `public/img/f14-jet.svg`（使用者指定這版：照 Saab Gripen F 照片外形自己畫的原創圖，前翼比照片略大、機頭比照片短；照片有版權不能直接用），60 px，CSS 白色外光暈＋陰影，機頭朝上＝行進方向。試過又被退回的：卡通熊貓（太可愛）、v59 更大的前翼、v60 F-14 機翼隨車速收放。
 - **地圖底圖**（`public/js/core/basemap.js`，🗺️ 按鈕，存 `f14-basemap`）：預設「自動」＝白天國土測繪中心 EMAP、日落後同一張圖 CSS 反轉成深色；另可選衛星照片（PHOTO2）、OpenStreetMap。手機直接向來源讀圖，App 不存、不轉發，標示「© 內政部國土測繪中心」。CARTO 從 2026 起要金鑰（圖上寫 API KEY REQUIRED），Google／Apple 條款不准，Mapbox 等要帳號，都不能用。
 - **貼上 Google 地圖**（`core/gmaps.js`）：目的地欄位貼上分享文字／連結 → 自動設目的地並規劃。短網址由後端 `/api/gmaps` 只讀 302 跳轉位置（只接受 maps.app.goo.gl 等，不讀 Google 頁面、不存）；地點用圖釘座標 `!3d!4d`；路線 `/dir/` 用 data 的 `!1d經度!2d緯度`（`!1m0` 是「我的位置」）或 `api=1` 的 destination/waypoints。起點一律用目前位置；中間的地點變成經過點，`S.viaMust` 一定走經過它們的路線。
 - **路況顏色**（`public/js/core/traffic.js` 的 `speedClass`）：
