@@ -547,3 +547,25 @@ test('規劃時間預算：慢的候選路線不等，主要路線照常回傳',
   assert.ok(best && routes.length >= 1);
   assert.ok(calls > 1, '走廊候選有送出');
 });
+
+test('語音頻率：市區少講、高速公路照常提醒', async () => {
+  const v = await import('../public/js/core/voice.js');
+  assert.equal(v.isHighwayStep({ name: '中山高速公路', ref: '國道1號' }), true);
+  assert.equal(v.isHighwayStep({ name: '西濱快速公路', ref: '台61線' }), true);
+  assert.equal(v.isHighwayStep({ name: '', ref: '74' }), true);
+  assert.equal(v.isHighwayStep({ name: '臺灣大道二段', ref: '台12' }), false);
+  assert.equal(v.isHighwayStep({ name: '五權路', ref: '' }), false);
+  assert.equal(v.isSilentStep({ maneuver: { type: 'new name' } }), true, '路名改變不講');
+  assert.equal(v.isSilentStep({ maneuver: { type: 'continue', modifier: 'straight' } }), true);
+  assert.equal(v.isSilentStep({ maneuver: { type: 'turn', modifier: 'left' } }), false);
+  assert.deepEqual(v.turnThresholds(false), [150], '市區每個轉彎只講一次');
+  assert.deepEqual(v.turnThresholds(true), [1000, 300, 60]);
+  assert.deepEqual(v.cameraDistances({ limit: 50 }, false), [250]);
+  assert.deepEqual(v.cameraDistances({ limit: 100 }, true), [1000, 500]);
+  const { cameraAlerts } = await import('../public/js/core/camera.js');
+  const ann = new Set();
+  const cams = [{ along: 1000, limit: 50 }];
+  assert.equal(cameraAlerts(cams, 600, ann, (c) => v.cameraDistances(c, false)).length, 0, '400 m 外不講');
+  assert.equal(cameraAlerts(cams, 760, ann, (c) => v.cameraDistances(c, false)).length, 1);
+  assert.equal(cameraAlerts(cams, 900, ann, (c) => v.cameraDistances(c, false)).length, 0, '只講一次');
+});

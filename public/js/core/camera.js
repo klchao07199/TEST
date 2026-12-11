@@ -73,7 +73,8 @@ export function cameraAlerts(matched, currentAlong, announced, fixedThresholds =
   for (const c of matched) {
     const d = c.along - currentAlong;
     if (d < 0) continue;
-    const thresholds = fixedThresholds || alertDistances(c);
+    // fixedThresholds：固定的距離陣列，或依每支測速照相決定距離的函式
+    const thresholds = typeof fixedThresholds === 'function' ? fixedThresholds(c) : fixedThresholds || alertDistances(c);
     if (d > 1000) break;
     if (d > Math.max(...thresholds)) continue;
     // 只播報目前所在的最小門檻（避免同時播兩次）

@@ -1,10 +1,11 @@
 // F14 交通疏通導航 — 主程式
 /* global L */
+import { isHighwayStep, isSilentStep, turnThresholds, cameraDistances, overSpeedRule } from './core/voice.js';
 import { CONFIG } from './config.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
 import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.js';
 import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tunnelLaneReport, tunnelCameras } from './core/tunnel.js';
-import { matchCameras, cameraAlerts, cameraMessage, cameraKind, alertDistances, isOver, updateAverageZone } from './core/camera.js';
+import { matchCameras, cameraAlerts, cameraMessage, cameraKind, isOver, updateAverageZone } from './core/camera.js';
 import { instruction, fmtDist, fmtDur, fmtClock } from './core/instructions.js';
 import { routeSummary } from './core/roads.js';
 import { hhmm } from './core/hov.js';
@@ -924,6 +925,17 @@ function stepAlongs(r) {
   return out;
 }
 
+/** 這個位置（沿路線距離）所在的道路是不是高速公路／快速道路 */
+function highwayAt(along) {
+  const steps = S.nav?.steps || [];
+  let cur = null;
+  for (const s of steps) {
+    if (s.along > along + 1) break;
+    cur = s;
+  }
+  return isHighwayStep(cur?.step);
+}
+
 function activate(r) {
   S.active = r;
   S.nav.steps = stepAlongs(r);
@@ -1166,18 +1178,27 @@ function onPosition(p, speedKmh) {
     return;
   }
 
-  // 下一個轉向
+  // 下一個轉向：畫面一律顯示；語音只講真的要轉彎的（路名改變、直走不講）。
+  // 高速公路 1 公里、300 公尺、到了各講一次；市區只在 150 公尺前講一次，下一個轉彎很近就一起講
   const next = n.steps.find((s) => s.along > n.along + 5 && s.step.maneuver.type !== 'depart');
   if (next) {
     const d = next.along - n.along;
     $('nextDist').textContent = fmtDist(d);
     $('nextText').textContent = next.text;
-    for (const th of [1000, 300, 60]) {
-      const key = `${Math.round(next.along)}@${th}`;
-      if (d <= th && !n.stepAnnounced.has(key)) {
-        [1000, 300, 60].filter((x) => x >= th).forEach((x) => n.stepAnnounced.add(`${Math.round(next.along)}@${x}`));
-        if (th === 60 || d > 80) speak(th === 60 ? next.text : `${fmtDist(d)}後，${next.text}`);
-        break;
+    const hw = highwayAt(n.along);
+    const ths = turnThresholds(hw);
+    if (!isSilentStep(next.step)) {
+      for (const th of ths) {
+        const key = `${Math.round(next.along)}@${th}`;
+        if (d <= th && !n.stepAnnounced.has(key)) {
+          ths.filter((x) => x >= th).forEach((x) => n.stepAnnounced.add(`${Math.round(next.along)}@${x}`));
+          const after = n.steps.find((s) => s.along > next.along + 5 && !isSilentStep(s.step));
+          const then = !hw && after && after.along - next.along < 120 ? `，接著${after.text.split('，')[0]}` : '';
+          if (after && then) n.stepAnnounced.add(`${Math.round(after.along)}@${turnThresholds(false)[0]}`); // 已經一起講了
+          if (th === 60) speak(next.text);
+          else if (d > 40) speak(`${fmtDist(d)}後，${next.text}${then}`);
+          break;
+        }
       }
     }
   }
@@ -1209,7 +1230,8 @@ function checkCameras() {
   const r = S.active;
   const cams = r.cameras || [];
   const now = clock();
-  for (const a of cameraAlerts(cams, n.along, n.camAnnounced)) speak(cameraMessage(a.camera, a.distance));
+  const camDist = (c) => cameraDistances(c, highwayAt(c.along));
+  for (const a of cameraAlerts(cams, n.along, n.camAnnounced, camDist)) speak(cameraMessage(a.camera, a.distance), { key: 'cam', minGapMs: highwayAt(n.along) ? 0 : 8000 });
 
   // 區間測速
   n.avgZone ||= {};
@@ -1217,13 +1239,15 @@ function checkCameras() {
   if (az.event === 'enter') speak(`進入區間測速${az.zone.limit ? `，限速${az.zone.limit}` : ''}，請保持平均車速`, { urgent: true });
   if (az.event === 'exit') speak('區間測速結束');
 
-  const near = cams.find((c) => c.along >= n.along && c.along - n.along <= Math.max(...alertDistances(c)));
+  const near = cams.find((c) => c.along >= n.along && c.along - n.along <= Math.max(...camDist(c)));
   const zone = az.zone;
   const limit = zone ? zone.limit : near?.limit;
   // 區間內看平均車速；接近單點測速看目前車速（200 m 內，或快速道路 500 m 內）
-  const watchSpeed = zone ? zone.avg ?? n.speed : near && near.along - n.along <= Math.min(...alertDistances(near)) * 1.5 ? n.speed : null;
+  const watchSpeed = zone ? zone.avg ?? n.speed : near && near.along - n.along <= Math.min(...camDist(near)) * 1.5 ? n.speed : null;
+  const rule = overSpeedRule(highwayAt(n.along));
   const over = isOver(watchSpeed, limit);
-  if (over && now - (n.overAt || 0) > 6000) {
+  const warn = isOver(watchSpeed, (limit || 0) + rule.margin); // 市區超過 5 公里以上才出聲
+  if (warn && now - (n.overAt || 0) > rule.repeatMs) {
     n.overAt = now;
     beep(2);
     speak(zone ? `平均車速超過限速${limit}，請減速` : `超速，限速${limit}`, { urgent: true });
@@ -1237,7 +1261,7 @@ function checkCameras() {
     badge.innerHTML = `<span class="lim">${limit || '?'}</span><span class="ci"><b>區間測速</b><span>平均 ${avg}${zone.avg === null ? '' : ' km/h'}${zone.known ? `・剩 ${fmtDist(Math.max(0, zone.remaining))}` : ''}</span></span>`;
   } else if (near) {
     const d = near.along - n.along;
-    const max = Math.max(...alertDistances(near));
+    const max = Math.max(...camDist(near));
     badge.hidden = false;
     badge.innerHTML = `<span class="lim">${near.limit || '?'}</span><span class="ci"><b>${near.red ? '📷🚦' : '📷'} ${cameraKind(near)}</b><span>${fmtDist(d)}</span><i class="bar" style="width:${Math.max(0, Math.min(100, (d / max) * 100))}%"></i></span>`;
   } else badge.hidden = true;
@@ -1311,7 +1335,8 @@ function checkNotices() {
     n.noticed.add(key);
     const what = x.src === 'sign' ? '前方看板' : x.type === 'closure' ? '前方封閉/管制公告' : '前方施工公告';
     toast(`⚠ ${what}（${fmtDist(ahead)}）：${x.text}`, 9000);
-    speak(`${what}：${x.text.replace(/[A-Za-z0-9+.~\-]+K/g, '')}`, { key: 'notice', minGapMs: 15000 });
+    // 市區的施工公告很多：只跳文字；封閉/管制或高速公路上才用語音
+    if (x.type === 'closure' || highwayAt(x.along)) speak(`${what}：${x.text.replace(/[A-Za-z0-9+.~\-]+K/g, '')}`, { key: 'notice', minGapMs: 60000 });
   }
 }
 
@@ -1434,7 +1459,7 @@ function nearestCCTV(p) {
 async function reroute(p, why) {
   const n = S.nav;
   n.rerouting = true;
-  speak(why, { key: 'reroute', minGapMs: 20000 });
+  speak(why, { key: 'reroute', minGapMs: 90000 }); // 大樓間 GPS 飄移容易一直重算：1 分半內只講一次
   try {
     const { best } = await planRoutes(p, S.dest, S.ctx, deps);
     if (best && S.nav) activate(decorate(best));
