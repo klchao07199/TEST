@@ -127,7 +127,22 @@ function speak(text, { key, minGapMs = 0, urgent = false, extra = false } = {}) 
   const v = speechSynthesis.getVoices().find((x) => /zh[-_]TW/i.test(x.lang));
   if (v) u.voice = v;
   if (urgent) speechSynthesis.cancel();
+  applyAudioSession();
   speechSynthesis.speak(u);
+}
+
+// ---------------------------------------------------------------- 背景音樂（Apple Music、Spotify…）
+// iPhone 的「音訊模式」：transient-solo = 導航語音用，播報時暫停其他 App 的音樂，說完讓音樂自動恢復。
+// 部分 iOS 版本這個模式有問題（可能沒聲音），所以做成開關：關掉就回到系統預設
+let musicResume = localStorage.getItem('f14-music-resume') !== '0';
+function applyAudioSession() {
+  try {
+    if (!navigator.audioSession) return;
+    const want = musicResume ? 'transient-solo' : 'auto';
+    if (navigator.audioSession.type !== want) navigator.audioSession.type = want;
+  } catch {
+    /* 不支援就用系統預設 */
+  }
 }
 
 /** iPhone 規定：語音必須在使用者按按鈕的當下先啟動過一次，之後才能自動播報 */
@@ -136,7 +151,11 @@ let audioCtx = null;
 function beep(times = 2) {
   if (S.muted || !audioCtx) return;
   try {
+    applyAudioSession();
     audioCtx.resume?.();
+    // 嗶完就暫停音訊通道：通道一直開著，其他 App 的音樂會停住、不會自己恢復
+    clearTimeout(beep.idle);
+    beep.idle = setTimeout(() => audioCtx?.suspend?.().catch(() => {}), times * 220 + 600);
     for (let i = 0; i < times; i++) {
       const o = audioCtx.createOscillator();
       const g = audioCtx.createGain();
@@ -156,7 +175,9 @@ function beep(times = 2) {
 function unlockSpeech() {
   if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
     try {
+      applyAudioSession();
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      audioCtx.suspend?.().catch(() => {}); // 先建立（iPhone 規定要在按按鈕當下），不用時保持暫停，不打斷音樂
     } catch {
       audioCtx = null;
     }
@@ -883,6 +904,15 @@ async function plan() {
   }
 }
 $('planBtn').onclick = plan;
+// 播報時暫停音樂、說完自動恢復（記在手機上）
+$('musicResume').checked = musicResume;
+$('musicResume').onchange = () => {
+  musicResume = $('musicResume').checked;
+  localStorage.setItem('f14-music-resume', musicResume ? '1' : '0');
+  applyAudioSession();
+  toast(musicResume ? '語音播報時會暫停音樂，說完自動恢復' : '語音改用系統預設方式播放（如果開啟時語音沒聲音，請保持關閉）', 5000);
+};
+
 // 車上 3 人以上：可以走高乘載管制路段（記在手機上）
 $('hov3').checked = S.ctx.hov3;
 $('hov3').onchange = () => {

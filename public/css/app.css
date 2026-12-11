@@ -149,7 +149,8 @@ body.picking #sheet, body.picking #weather, body.picking #chips, body.picking #r
 @media (max-width: 360px) { #pickBtn .lbl { display: none; } }
 
 .hovopt { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cbd5e1; margin: 6px 0 2px; }
-.hovopt input { width: 20px; height: 20px; }
+.hovopt { justify-content: flex-start; }
+.hovopt input { width: 20px; height: 20px; flex: none; margin: 0; padding: 0; }
 
 /* 導航中自己的位置：黃色箭頭 */
 .me-nav { width: 40px; height: 40px; transition: transform .4s ease; filter: drop-shadow(0 1px 3px rgba(0,0,0,.6)); }
