@@ -755,6 +755,8 @@ async function startNav(sim) {
   activate(S.active);
   $('planView').hidden = true;
   $('navView').hidden = false;
+  $('navTop').hidden = false;
+  $('chips').hidden = true; // 導航中上方空間留給導航資訊
   $('top').querySelectorAll('.row, #results').forEach((el) => (el.hidden = true));
   speak(`開始導航，全程${fmtDist(S.active.raw.distance)}，約${fmtDur(S.active.trafficDuration)}。已避開巷弄。`);
   announceWeather();
@@ -805,6 +807,8 @@ function stopNav({ keepSpeech = false } = {}) {
   if (!keepSpeech) speechSynthesis?.cancel(); // 抵達時讓「導航結束」播完
   $('planView').hidden = false;
   $('navView').hidden = true;
+  $('navTop').hidden = true;
+  $('chips').hidden = false;
   $('alert').hidden = true;
   $('tunnel').hidden = true;
   $('camBadge').hidden = true;
@@ -823,7 +827,7 @@ $('recenterBtn').onclick = () => {
   if (!S.nav) return;
   S.nav.follow = true;
   $('recenterBtn').hidden = true;
-  map.setView(meMarker.getLatLng(), Math.max(map.getZoom(), 16));
+  followMe(meMarker.getLatLng(), Math.max(map.getZoom(), 16), false);
 };
 
 $('navBtn').onclick = () => startNav(false);
@@ -876,6 +880,21 @@ async function trafficTick() {
   checkJams();
 }
 
+/**
+ * 把自己的位置放在「看得到的地圖」正中間：上方天氣＋導航資訊、下方按鈕之間，
+ * 而不是整個螢幕的正中間（會被上方資訊或提示訊息蓋住）
+ */
+function followMe(latlng, zoom, animate) {
+  const size = map.getSize();
+  const top = $('top').offsetHeight;
+  const bottom = $('sheet').hidden ? 0 : $('sheet').offsetHeight;
+  const visibleMid = (top + (size.y - bottom)) / 2;
+  const dy = visibleMid - size.y / 2; // 位置要往下移多少 px
+  const center = map.unproject(map.project(latlng, zoom).subtract([0, dy]), zoom);
+  if (zoom !== map.getZoom()) map.setView(center, zoom, { animate: false });
+  else map.panTo(center, { animate: !!animate });
+}
+
 /** 每次位置更新 */
 function onPosition(p, speedKmh) {
   const n = S.nav;
@@ -898,12 +917,11 @@ function onPosition(p, speedKmh) {
   if (!n.zoomed) {
     n.zoomed = true;
     // 規劃完的縮放動畫可能還沒跑完：等它結束再放大，免得又被拉回全程畫面
-    const go = () => map.setView(meMarker.getLatLng(), 17, { animate: false }); // 用動畫結束當下的位置
+    const go = () => followMe(meMarker.getLatLng(), 17, false); // 用動畫結束當下的位置
     if (map._animatingZoom) map.once('zoomend', go);
     else go();
   } else if (n.follow !== false) {
-    if (!n.sim) map.panTo(ll(p));
-    else map.panTo(ll(p), { animate: false });
+    followMe(L.latLng(ll(p)), map.getZoom(), !n.sim);
   }
 
   // 剩餘

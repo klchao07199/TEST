@@ -34,6 +34,16 @@
       <div class="wx" id="wxHere"><span class="lbl">目前位置</span><span class="val">定位中…</span></div>
       <div class="wx" id="wxDest"><span class="lbl">目的地</span><span class="val">—</span><span class="arr" hidden></span></div>
     </div>
+    <!-- 導航中：下一個轉彎與剩餘時間等資訊，放在天氣資訊下面 -->
+    <div id="navTop" hidden>
+        <div id="nextTurn"><span id="nextDist"></span><span id="nextText"></span></div>
+        <div id="navStats">
+          <div><b id="remTime">—</b><small>剩餘時間</small></div>
+          <div><b id="remDist">—</b><small>剩餘距離</small></div>
+          <div><b id="eta">—</b><small>預計抵達</small></div>
+          <div><b id="curSpeed">—</b><small>目前車速</small></div>
+        </div>
+    </div>
     <div id="chips">
       <span class="chip" id="srcChip">路況：檢查中…</span>
       <span class="chip" id="camChip">測速：—</span>
@@ -86,13 +96,6 @@
       </div>
     </div>
     <div id="navView" hidden>
-      <div id="nextTurn"><span id="nextDist"></span><span id="nextText"></span></div>
-      <div id="navStats">
-        <div><b id="remTime">—</b><small>剩餘時間</small></div>
-        <div><b id="remDist">—</b><small>剩餘距離</small></div>
-        <div><b id="eta">—</b><small>預計抵達</small></div>
-        <div><b id="curSpeed">—</b><small>目前車速</small></div>
-      </div>
       <div id="aheadList"></div>
       <div class="actions">
         <button id="muteBtn" class="btn">🔊 語音開</button>

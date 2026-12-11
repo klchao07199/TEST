@@ -165,10 +165,10 @@ body.picking #compass { display: none; }
 /* 大螢幕 iPhone（11 Pro Max、XS Max、Plus、Pro Max 系列，寬 ≥ 414 px）：
    開車時要看的字與按鈕放大，善用多出來的空間 */
 @media (min-width: 410px) {
-  #nextTurn { font-size: 26px; gap: 12px; }
-  #nextDist { font-size: 30px; }
+  #nextTurn { font-size: 24px; gap: 10px; }
+  #nextDist { font-size: 28px; }
   #navStats { margin-top: 10px; }
-  #navStats b { font-size: 24px; }
+  #navStats b { font-size: 22px; }
   #navStats small { font-size: 13px; }
   .actions { flex-wrap: nowrap; }
   .actions .btn { flex: 1 1 auto; font-size: 17px; padding: 12px 8px; min-height: 50px; white-space: nowrap; }
@@ -187,3 +187,10 @@ body.picking #compass { display: none; }
   #compass svg { width: 46px; height: 46px; }
   #compass { width: 46px; }
 }
+
+/* 導航資訊在上方（天氣下面） */
+#navTop { margin-top: 6px; background: #0b1220; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+#navTop #navStats { margin-top: 6px; }
+#navStats b { white-space: nowrap; }
+#nextText { min-width: 0; }
+#toast { pointer-events: none; }
