@@ -1,0 +1,70 @@
+---
+name: f14-nav
+description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（https://f14-1vl.pages.dev）時使用。涵蓋使用者的固定規則（一律中文、不走巷弄、只用免費資料、自己驗證資料）、程式架構、在雲端容器裡測試的方法、Cloudflare 上線確認與備份流程。只要任務跟這個專案的導航、路況、測速、語音、地圖畫面有關就先讀這份。
+---
+
+# F14 導航：工作守則
+
+## 一、跟使用者溝通（最重要）
+
+- **一律用繁體中文**，包括工作中的簡短進度說明（例如「接著上傳到網站」）。寫成英文使用者看不懂，會抱怨。
+- 使用者用 iPhone 11 Pro Max（414×896），從主畫面開 PWA。截圖、版面都以這個尺寸為準。
+- **資料自己確認**，不要叫使用者去查證你能查的東西。
+- 大的改動先說明做法再動手；需求有空檔或模稜兩可（例如顏色區間沒講到的範圍），先照最合理的方式做，回覆時講清楚自己怎麼補的，請使用者確認。
+- 回覆結尾說明：上線版本（f14-vNN）、「手機上的 App 關掉再開就會更新」、怎麼驗證的、有什麼限制。
+- 不要叫使用者在聊天裡貼密碼或金鑰。
+
+## 二、產品固定規則
+
+- **只用免費資料、執行時不花 AI token**：OSRM 公開伺服器（路線）、Nominatim（門牌）、Photon（地標店名）、Overpass（隧道/OSM 測速）、Open-Meteo（天氣）、高公局 tisvcloud 與公路局 thbapp（VD/ETC/CMS/VCMS）、警政署測速 CSV。
+- **以汽車為主**，不考慮機車。
+- **一律不走巷、弄**；唯一例外是起點或終點本身在巷弄裡。
+- **以最快抵達為準，距離不列入**；時間差不多時選比較不會塞的（`routeScore`）。
+- **避開高乘載管制**（國5 週日、台14甲合歡山），車上 3 人以上可走（`public/js/core/hov.js`）。
+- **規劃最多 3 條**路線（`MAX_ROUTES`），**10 秒內**完成：路況最多等 6 秒、隧道資料不擋規劃、候選路線有時間預算。
+- **天氣**：起訖點前三項固定為溫度、降雨、風速；開始導航時語音唸一次。
+- **導航畫面**：地圖最大化，上方只留「預計抵達、剩餘距離」＋語音、結束兩個小按鈕；車頭朝上（點指北針可切換北方朝上）。
+- **語音**：市區只講「轉彎（150 m 前一次）」與「測速照相（250 m 前一次、超速 5 km/h 以上嗶聲＋語音）」；其他（施工、塞車、隧道、重新規劃）市區只顯示文字。高速公路／快速道路／交流道維持多次提醒（`public/js/core/voice.js`）。
+- **路況顏色**（`public/js/core/traffic.js` 的 `speedClass`）：
+  車速 0 且持續 2 分鐘以上 深咖啡 `#3b1a08`；未滿 20 咖啡 `#8b4513`；20～39 紅；40～59 橘；60 以上綠；沒資料維持藍色。事故施工是紫色虛線。
+- **不能影響使用者另一個 Cloudflare 專案 kl-fishing。**
+
+## 三、架構速覽
+
+- `server.js`：Node 零相依伺服器（本機測試用的「伺服器模式」）。
+- `public/_worker.js`：Cloudflare Pages 進階模式。只轉送白名單原始檔 `/raw/{fw|thb|thbcctv|moi}/...` 與 `/api/osm`；手機在 Web Worker（`services/edge-worker.js`）自己解析 XML（「Cloudflare 模式」）。
+- `public/js/app.js`：畫面與導航流程。`window.__f14 = { S, map, drawRoutes }` 是除錯入口。
+- `public/js/services/planner.js`：候選路線（OSRM 替代路線、走廊、巷弄繞行、高乘載替代道路、繞塞車）與排序。
+- `public/js/services/api.js`：外部服務與快取（隧道資料存在 Cache Storage `f14-data-osm` 7 天）。
+- `public/js/core/*.js`：純函式（地址拆解 `address.js`、測速 `camera.js`/`speedcams.js`、語音規則 `voice.js`、路況 `traffic.js`、預測 `predict.js`…），都有單元測試。
+- `public/sw.js`：**每次改前端都要把 `VERSION`（f14-vNN）加 1**，新檔案加進 `SHELL`；名稱以 `f14-data` 開頭的快取不會被清掉。
+
+## 四、雲端容器裡的測試方法
+
+1. 單元測試：`npm test`（必須全過）。新功能把純邏輯放進 `public/js/core/` 並加測試到 `test/core.test.js`。
+2. 本機伺服器：`NODE_USE_ENV_PROXY=1 PORT=8787 nohup node server.js > <scratchpad>/srv.log 2>&1 &`，測完用 `pkill -f "node server.js"` 關掉（只關自己開的）。
+3. 瀏覽器實測用 Playwright（已預裝，不要再安裝）：iPhone 11 Pro Max、`viewport 414×896`；要連外網時 `proxy: { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' }`。
+   - 語音：`speechSynthesis.speak` 改寫成收集到 `window.__said`，用來數語音句數。
+   - 模擬行駛：`#simBtn`、`#simSpeed`；等 `window.__f14.S.nav` 變成 null 表示抵達。
+   - 常要擋掉／假造：`open-meteo`（容器常被 429）、`overpass`/`api/osm`、`photon`、`nominatim`（Node 直接呼叫要帶 User-Agent，否則 403；查太多會 629）。
+   - 語音辨識要同時覆寫 `window.SpeechRecognition` 和 `webkitSpeechRecognition`（Chromium 內建的會優先）。
+   - 注入假路況要等「晚到的路況更新」（約 6～12 秒）結束後再做，否則會被 `lateTraffic` 蓋掉。
+4. 容器在國外：**高公局 tisvcloud 會擋國外**（連 Cloudflare 國外節點也 502），所以容器裡看不到國道即時資料；不要因此判定功能壞掉。使用者在台灣用得到。
+5. 截圖放 scratchpad，不要寫進專案資料夾。
+
+## 五、上線與確認
+
+1. `git add -A && git commit`（訊息用中文，結尾加系統提示要求的 Co-Authored-By / Claude-Session 行），推到 `claude/clever-noether-v7jo00`（Cloudflare 自動部署這個分支）。
+2. 每 10 秒查一次 `curl -s https://f14-1vl.pages.dev/sw.js | grep -o "f14-v[0-9]*"`，直到出現新版本號才算上線。
+3. 需要時用 `curl` 檢查 `https://f14-1vl.pages.dev/raw/...` 或新檔案是否 200。
+
+## 六、備份流程（使用者說「備份」時）
+
+1. 確認工作區乾淨、已上線。
+2. `git branch backup/f14-vNN && git push origin backup/f14-vNN`（GitHub 不允許推標籤，只用分支）。
+3. `git archive --format=zip --prefix=F14-vNN/ -o F14-vNN-backup.zip backup/f14-vNN`，把 zip 名稱加進 `.git/info/exclude`（不要提交），再用 SendUserFile 傳給使用者。
+4. 回覆列出所有備份分支與各自內容。
+
+## 七、網路白名單
+
+容器只能連環境允許的主機。需要新的免費資料來源時，先 `get_environment`，再用 `update_environment` 加精確主機名（例如 `api.nlsc.gov.tw`、`photon.komoot.io`）。不要偽造 Referer 等標頭去存取只開放給官方網站的服務。
