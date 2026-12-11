@@ -9,6 +9,7 @@ import { pickHighwayPreferred, hwPointsFromData } from './core/highway.js';
 import { parseFuel, parseParking, nearby, alongRoute } from './core/poi.js';
 import { BASEMAPS, BASEMAP_CHOICES, isNight, resolveBasemap } from './core/basemap.js';
 import { findGoogleMapsUrl, parseGoogleMapsUrl, sharedTitle } from './core/gmaps.js';
+import { jetSVG, sweepForSpeed, wingTransform, SWEEP_MIN } from './core/jet.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
 import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.js';
 import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tunnelLaneReport, tunnelCameras } from './core/tunnel.js';
@@ -87,12 +88,13 @@ const layers = {
   cams: L.layerGroup().addTo(map),
 };
 const DOT_ICON = L.divIcon({ className: '', html: '<div class="me-icon"></div>', iconSize: [22, 22] });
-// 導航中：寫實雙座三角翼戰鬥機（Gripen F 外形，機頭指向行進方向）
-const NAV_ICON = L.divIcon({
-  className: '',
-  html: '<div class="me-nav"><img src="img/f14-jet.svg" width="60" height="60" alt="" draggable="false" /></div>',
-  iconSize: [60, 60],
-});
+// 導航游標（設定裡選，存 f14-cursor）：saab = 三角翼戰鬥機（預設）；f14 = F-14 可變後掠翼，機翼跟著車速收放
+const NAV_ICONS = {
+  saab: L.divIcon({ className: '', html: '<div class="me-nav"><img src="img/f14-jet.svg" width="60" height="60" alt="" draggable="false" /></div>', iconSize: [60, 60] }),
+  f14: L.divIcon({ className: '', html: `<div class="me-nav f14">${jetSVG(SWEEP_MIN, 64)}</div>`, iconSize: [64, 64] }),
+};
+let cursorKind = localStorage.getItem('f14-cursor') === 'f14' ? 'f14' : 'saab';
+const navIcon = () => NAV_ICONS[cursorKind];
 const meMarker = L.marker([0, 0], { icon: DOT_ICON, zIndexOffset: 1000, interactive: false });
 let northUp = localStorage.getItem('f14-northup') === '1';
 let meHeading = null; // 行進方向（度，0 = 北）
@@ -106,6 +108,19 @@ function setMeHeading(deg) {
     if (Math.abs(diff) >= 3) map.setBearing(want); // 小抖動不轉，免得畫面晃
   }
   drawMeArrow();
+}
+/** F-14 游標：機翼後掠角跟著車速（50 以下全張開、100 收一半、超過 100 收到最大） */
+let jetSweep = null;
+function setJetSweep(kmh) {
+  const el = meMarker.getElement();
+  const l = el?.querySelector('.jet .wl');
+  const r = el?.querySelector('.jet .wr');
+  if (!l || !r) return;
+  const sw = Math.round(sweepForSpeed(kmh));
+  if (sw === jetSweep) return;
+  jetSweep = sw;
+  l.style.transform = wingTransform('L', sw);
+  r.style.transform = wingTransform('R', sw);
 }
 function drawMeArrow() {
   const el = meMarker.getElement()?.querySelector('.me-nav');
@@ -1113,6 +1128,19 @@ async function plan() {
 }
 $('planBtn').onclick = plan;
 // 播報時暫停音樂、說完自動恢復（記在手機上）
+// 導航游標樣式（記在手機上）；導航中切換馬上換
+$('cursorKind').value = cursorKind;
+$('cursorKind').onchange = () => {
+  cursorKind = $('cursorKind').value === 'f14' ? 'f14' : 'saab';
+  localStorage.setItem('f14-cursor', cursorKind);
+  if (S.nav) {
+    meMarker.setIcon(navIcon());
+    jetSweep = null;
+    setJetSweep(S.nav.speed);
+    drawMeArrow();
+  }
+  toast(cursorKind === 'f14' ? '導航游標：F-14（時速 50 以下機翼張開、100 收一半、超過 100 收到底）' : '導航游標：三角翼戰鬥機', 5000);
+};
 $('musicResume').checked = musicResume;
 $('musicResume').onchange = () => {
   musicResume = $('musicResume').checked;
@@ -1319,7 +1347,8 @@ async function startNav(sim) {
   speak(`開始導航，全程${fmtDist(S.active.raw.distance)}，約${fmtDur(S.active.trafficDuration)}。${S.ctx.allowAlleys ? '' : '已避開巷弄。'}`);
   announceWeather();
   S.nav.trafficTimer = setInterval(trafficTick, sim ? CONFIG.trafficRefreshMs / Number($('simSpeed').value) : CONFIG.trafficRefreshMs);
-  meMarker.setIcon(NAV_ICON);
+  meMarker.setIcon(navIcon());
+  jetSweep = null;
   S.nav.follow = true;
   updateDestSave();
   // 導航畫面：地圖最大化，只留預計抵達時間與剩餘距離（加上語音、結束兩個小按鈕）
@@ -1487,6 +1516,7 @@ function followMe(latlng, zoom, animate) {
 
 /** 每次位置更新 */
 function onPosition(p, speedKmh) {
+  setJetSweep(speedKmh);
   const n = S.nav;
   const r = S.active;
   if (!n || !r) return;
@@ -2062,4 +2092,4 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `
 loadStatus();
 startGeolocation();
 updateButtons();
-window.__f14 = { S, map, drawRoutes }; // 除錯用
+window.__f14 = { S, map, drawRoutes, setJetSweep }; // 除錯用

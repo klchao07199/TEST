@@ -827,3 +827,19 @@ test('Google 地圖連結：地點、路線規劃（真實分享連結格式）'
   assert.deepEqual(parseGoogleMapsUrl('https://maps.google.com/?q=24.16,120.64').points[0].p, [120.64, 24.16]);
 });
 
+
+test('F-14 游標：機翼隨車速收放＋比例符合真機（翼展 19.5／11.7 m）', async () => {
+  const { sweepForSpeed, wingTransform, jetSVG, PIVOT_L } = await import('../public/js/core/jet.js');
+  assert.equal(sweepForSpeed(30), 20);
+  assert.equal(sweepForSpeed(75), 32);
+  assert.equal(sweepForSpeed(100), 44, '100 剛好收一半');
+  assert.equal(sweepForSpeed(101), 68);
+  assert.equal(sweepForSpeed(undefined), 20);
+  assert.equal(wingTransform('R', 68), 'translate(64.5px, 52px) rotate(68deg)');
+  assert.ok(jetSVG().includes('class="wing wl"'));
+  // 比例：機鼻 y=3 到尾噴口 y=95.5 = 19.1 m
+  const perM = 92.5 / 19.1;
+  const span = (sw) => { const a = (sw * Math.PI) / 180; const tip = Math.min(...[[-33.8, -1.5], [-33.8, 5]].map(([x, y]) => PIVOT_L[0] + x * Math.cos(a) + y * Math.sin(a))); return ((50 - tip) * 2) / perM; };
+  assert.ok(Math.abs(span(20) - 19.54) < 0.6, `張開翼展 ${span(20).toFixed(1)} m`);
+  assert.ok(Math.abs(span(68) - 11.65) < 0.6, `收到底翼展 ${span(68).toFixed(1)} m`);
+});
