@@ -299,15 +299,17 @@ async function search(inputId, onPick) {
     if (!res.length) ul.innerHTML = '<li class="muted">找不到這個地點</li>';
     for (const r of res) {
       const li = document.createElement('li');
-      li.textContent = r.name;
+      li.innerHTML = `<span class="gname">${r.approx ? '⚠️ ' : ''}${esc(r.name)}</span>${r.detail ? `<small class="gdetail">${esc(r.detail)}</small>` : ''}`;
       li.onclick = () => {
         ul.hidden = true;
-        onPick([r.lon, r.lat], r.name.split(',')[0]);
+        onPick([r.lon, r.lat], r.name);
+        if (r.approx) toast('門牌查不到，先帶到這條路；可按「📍 選點」拖地圖微調到正確位置', 6000);
       };
       ul.appendChild(li);
     }
   } catch (e) {
-    ul.innerHTML = `<li class="muted">搜尋失敗：${esc(e.message)}</li>`;
+    const busy = /429|629|503|fetch|abort|network/i.test(e.message);
+    ul.innerHTML = `<li class="muted">${busy ? '搜尋服務暫時忙碌或連不上，請過幾秒再試一次' : `搜尋失敗：${esc(e.message)}`}</li>`;
   }
   // 找不到或不是想要的：一律提供地圖選點
   if (inputId === 'dest') {

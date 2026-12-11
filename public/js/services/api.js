@@ -1,4 +1,5 @@
 // 外部服務：路徑規劃、地點搜尋、天氣、OSM 隧道/測速照相、TDX 即時車流（經後端）
+import { normalizeQuery, toTai, parseTwAddress, labelFromNominatim, labelFromPhoton } from '../core/address.js';
 import { parseCSV, normalizeCameraRecords } from '../core/speedcams.js';
 import { CONFIG } from '../config.js';
 import { describeWeather } from '../core/weather-codes.js';
@@ -69,7 +70,58 @@ export async function fetchRoutes(points, { alternatives = 3 } = {}) {
   return j.routes;
 }
 
-// ---------- 地點搜尋（Nominatim） ----------
+// ---------- 地點搜尋 ----------
+// 1. 台灣門牌地址：拆成 縣市／區／路段／門牌 用 Nominatim 分欄位查（整串中文丟進去常查不到）
+//    門牌查不到 → 先帶到那條路（標示「門牌查不到」，可再用地圖選點微調）
+// 2. 地標、店名（中友百貨、逢甲夜市）：Photon（OpenStreetMap 資料，中文店名找得比 Nominatim 準）
+// 3. 都沒有 → Nominatim 一般搜尋
+const NOMI_GAP_MS = 1100; // Nominatim 規定每秒最多 1 次
+let lastNomi = 0;
+async function nominatim(params) {
+  const wait = lastNomi + NOMI_GAP_MS - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  lastNomi = Date.now();
+  const u = new URLSearchParams({ format: 'jsonv2', limit: '6', 'accept-language': 'zh-TW', countrycodes: 'tw', addressdetails: '1', ...params });
+  return getJSON(`${CONFIG.nominatimUrl}/search?${u}`);
+}
+const fromNomi = (r, extra = {}) => ({ ...labelFromNominatim(r), lon: Number(r.lon), lat: Number(r.lat), ...extra });
+
+async function geocodeAddress(a) {
+  const city = a.county || a.dist; // OpenStreetMap 的「城市」是縣市；沒寫縣市就用區
+  const road = a.lane ? `${a.road}${a.lane}巷` : a.road;
+  if (a.no) {
+    const j = await nominatim({ street: `${a.no} ${road}`, city });
+    const hit = j.filter((r) => r.address?.house_number);
+    if (hit.length) return hit.map((r) => fromNomi(r));
+  }
+  // 門牌查不到：先找那條路（同名路很多，用區名篩選）
+  let j = await nominatim({ street: a.road, city });
+  if (a.dist && a.county) j = j.filter((r) => !r.address?.suburb || r.address.suburb === a.dist || !j.some((x) => x.address?.suburb === a.dist));
+  return j.map((r) => fromNomi(r, { approx: !!a.no, detail: a.no ? `找不到 ${a.no} 號的位置，先帶到 ${a.road}，可用地圖選點微調` : labelFromNominatim(r).detail }));
+}
+
+async function geocodePlace(q, near) {
+  const u = new URLSearchParams({ q, limit: '8', bbox: '119.3,21.8,122.1,25.4' });
+  if (near) {
+    u.set('lon', String(near[0]));
+    u.set('lat', String(near[1]));
+  }
+  const j = await getJSON(`${CONFIG.photonUrl}?${u}`, { timeout: 10000 });
+  return (j.features || [])
+    .filter((f) => !f.properties?.countrycode || f.properties.countrycode === 'TW')
+    .map((f) => ({ ...labelFromPhoton(f), lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] }));
+}
+
+/** 去掉同名、位置幾乎一樣的重複結果 */
+function dedupe(list) {
+  const out = [];
+  for (const r of list) {
+    if (out.some((o) => o.name === r.name && Math.abs(o.lat - r.lat) < 0.002 && Math.abs(o.lon - r.lon) < 0.002)) continue;
+    out.push(r);
+  }
+  return out.slice(0, 8);
+}
+
 export async function geocode(q, near) {
   const m = q.trim().match(/^(-?\d+(\.\d+)?)\s*[, ]\s*(-?\d+(\.\d+)?)$/);
   if (m) {
@@ -78,10 +130,29 @@ export async function geocode(q, near) {
     const [lat, lon] = Math.abs(a) > 90 ? [b, a] : [a, b]; // 接受「緯度,經度」或「經度,緯度」
     return [{ name: `座標 ${lat}, ${lon}`, lon, lat }];
   }
-  let url = `${CONFIG.nominatimUrl}/search?format=jsonv2&limit=6&accept-language=zh-TW&countrycodes=tw&q=${encodeURIComponent(q)}`;
-  if (near) url += `&viewbox=${near[0] - 1},${near[1] + 1},${near[0] + 1},${near[1] - 1}`;
-  const j = await getJSON(url);
-  return j.map((r) => ({ name: r.display_name, lon: Number(r.lon), lat: Number(r.lat) }));
+  const nq = normalizeQuery(q);
+  const addr = parseTwAddress(nq);
+  const errors = [];
+  const tryIt = async (fn) => {
+    try {
+      return await fn();
+    } catch (e) {
+      errors.push(e);
+      return [];
+    }
+  };
+  let res = [];
+  if (addr) res = await tryIt(() => geocodeAddress(addr));
+  if (!res.length || res.every((r) => r.approx)) res = res.concat(await tryIt(() => geocodePlace(nq, near)));
+  if (!res.length) {
+    res = await tryIt(async () => {
+      const p = { q: toTai(nq) };
+      if (near) p.viewbox = `${near[0] - 1},${near[1] + 1},${near[0] + 1},${near[1] - 1}`;
+      return (await nominatim(p)).map((r) => fromNomi(r));
+    });
+  }
+  if (!res.length && errors.length) throw errors[0]; // 全部連線失敗才報錯；單純查不到回傳空陣列
+  return dedupe(res);
 }
 
 /** 座標 → 地址或地名（地圖選點後顯示用；查不到回傳 null） */

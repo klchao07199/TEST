@@ -511,3 +511,17 @@ test('測速（參考南極星）：警政署資料、種類、提醒距離、�
   assert.equal(updateAverageZone(st, cams, 2010, 45_000).event, 'exit');
   assert.equal(updateAverageZone(st, cams, 2050, 46_000).zone, null, '同一區間不重複進入');
 });
+
+test('台灣地址拆解（給 Nominatim 分欄位查門牌）', async () => {
+  const { parseTwAddress, labelFromNominatim } = await import('../public/js/core/address.js');
+  assert.deepEqual(parseTwAddress('台中市北區三民路三段129號'), { road: '三民路三段', county: '臺中市', dist: '北區', no: '129' });
+  assert.deepEqual(parseTwAddress('高雄市前鎮區中華五路789號'), { road: '中華五路', county: '高雄市', dist: '前鎮區', no: '789' });
+  assert.deepEqual(parseTwAddress('新北市板橋區縣民大道二段7號5樓'), { road: '縣民大道二段', county: '新北市', dist: '板橋區', no: '7' });
+  assert.deepEqual(parseTwAddress('臺北市信義區市府路１號'), { road: '市府路', county: '臺北市', dist: '信義區', no: '1' });
+  assert.deepEqual(parseTwAddress('404台中市北區三民路三段129之3號'), { road: '三民路三段', county: '臺中市', dist: '北區', no: '129' });
+  assert.deepEqual(parseTwAddress('台中市西屯區文華路100巷5號'), { road: '文華路', county: '臺中市', dist: '西屯區', lane: '100', no: '5' });
+  assert.equal(parseTwAddress('中友百貨'), null, '店名不是地址');
+  assert.equal(parseTwAddress('台北101'), null);
+  const lbl = labelFromNominatim({ name: '', address: { house_number: '129', road: '三民路三段', suburb: '北區', city: '臺中市' } });
+  assert.equal(lbl.name, '臺中市北區三民路三段129號');
+});

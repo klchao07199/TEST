@@ -209,3 +209,7 @@ body.picking #compass { display: none; }
 .wx .dname { display: block; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 16px; font-weight: 700; color: #e2e8f0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wx .dname + .arr { border-top: none; margin-top: 0; padding-top: 2px; }
+
+/* 搜尋結果：名稱＋地址兩行 */
+#results .gname { display: block; font-weight: 700; }
+#results .gdetail { display: block; font-size: 12px; color: #94a3b8; margin-top: 2px; }

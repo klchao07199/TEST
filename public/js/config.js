@@ -1,7 +1,8 @@
 // 可調整設定。外部服務端點可改成自架伺服器。
 export const CONFIG = {
   osrmUrl: 'https://router.project-osrm.org', // 路徑規劃（OSRM）
-  nominatimUrl: 'https://nominatim.openstreetmap.org', // 地點搜尋
+  nominatimUrl: 'https://nominatim.openstreetmap.org', // 地址搜尋（門牌）
+  photonUrl: 'https://photon.komoot.io/api/', // 地標、店名搜尋（免金鑰）
   overpassUrl: 'https://overpass-api.de/api/interpreter', // 隧道（OSM）
   weatherUrl: 'https://api.open-meteo.com/v1/forecast', // 天氣（免金鑰）
   vdApi: 'api/vd', // 本專案 server.js 提供的 TDX 即時車流代理
