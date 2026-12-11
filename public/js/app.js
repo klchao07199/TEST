@@ -374,12 +374,16 @@ function setDest(p, name) {
   S.dest = p;
   S.vias = [];
   renderVias();
-  S.destName = name;
-  $('dest').value = name;
-  // 目的地名稱顯示在目的地天氣下面
-  const dn = $('wxDest').querySelector('.dname');
-  dn.textContent = `📍 ${name}`;
-  dn.hidden = !name;
+  showDestName(name);
+  // 只有座標（地圖選點、輸入座標）：背景查出地址，顯示地址比較看得懂
+  if (isCoordName(name)) {
+    api
+      .reverseGeocode(p)
+      .then((a) => {
+        if (a && S.dest === p) showDestName(a);
+      })
+      .catch(() => {});
+  }
   if (destMarker) destMarker.remove();
   // 小視窗打開時自動移動地圖，不要被上方欄位、下方路線面板擋住
   destMarker = L.marker(ll(p))
@@ -389,8 +393,18 @@ function setDest(p, name) {
       autoPanPaddingBottomRight: L.point(10, $('sheet').offsetHeight + 10),
     });
   updateButtons();
+  updateDestSave();
   refreshWeather();
   prefetchFor(p);
+}
+
+function showDestName(name) {
+  S.destName = name;
+  $('dest').value = name;
+  // 目的地名稱顯示在目的地天氣下面
+  const dn = $('wxDest').querySelector('.dname');
+  dn.textContent = `📍 ${name}`;
+  dn.hidden = !name;
 }
 
 function setOrigin(p, name) {
@@ -429,29 +443,80 @@ function destPopup() {
   btn.disabled = !!saved;
   btn.onclick = (e) => {
     L.DomEvent.stop(e); // 不要讓這一下點擊穿透到地圖（會跳出「經過這裡／設為目的地」）
-    if (saveCurrentDest({ showList: false })) {
-      setTimeout(() => destMarker?.getPopup()?.update(), 0); // 重畫小視窗，按鈕變成「已儲存」
-    }
+    saveCurrentDest({ showList: false }).then((ok) => {
+      if (ok) setTimeout(() => destMarker?.getPopup()?.update(), 0); // 重畫小視窗，按鈕變成「已儲存」
+    });
   };
   div.appendChild(btn);
   L.DomEvent.disableClickPropagation(div);
   return div;
 }
 
-function saveCurrentDest({ showList = true } = {}) {
-  if (!S.dest) return toast('請先選好目的地');
+const isCoordName = (t) => !t || /^(地圖選點|座標)\s*-?\d/.test(t);
+
+async function saveCurrentDest({ showList = true } = {}) {
+  if (!S.dest) return toast('請先選好目的地'), false;
+  const dest = S.dest;
   const list = loadPlaces();
-  if (list.some((x) => samePlace(x, S.dest))) return toast('這個目的地已經存過了');
-  const name = (prompt('幫這個目的地取個名字（例如：家、公司）', S.destName || '') || '').trim();
+  if (list.some((x) => samePlace(x, dest))) return toast('這個目的地已經存過了'), false;
+  // 地圖選的點只有座標：先查出地址，存起來才看得懂
+  let addr = S.destName || '';
+  if (isCoordName(addr)) {
+    toast('查詢這個地點的地址…', 2000);
+    const a = await api.reverseGeocode(dest).catch(() => null);
+    if (a) addr = a;
+  }
+  const name = (prompt('幫這個目的地取個名字（例如：家、公司）', addr || '') || '').trim();
   if (!name) return false;
-  list.push({ name, lon: S.dest[0], lat: S.dest[1], addr: S.destName || '' });
-  savePlaces(list);
+  if (S.dest === dest && addr && isCoordName(S.destName)) showDestName(addr);
+  const cur = loadPlaces();
+  cur.push({ name, lon: dest[0], lat: dest[1], addr });
+  savePlaces(cur);
   toast(`已儲存「${name}」`);
+  updateDestSave();
   if (showList) showPlaces();
   return true;
 }
 
-function showPlaces() {
+/** 目的地天氣卡片裡的「⭐ 儲存」按鈕：存過就顯示「已儲存為…」 */
+function updateDestSave() {
+  const b = $('destSave');
+  if (!b) return;
+  const saved = S.dest && loadPlaces().find((x) => samePlace(x, S.dest));
+  b.hidden = !S.dest || !!S.nav;
+  b.disabled = !!saved;
+  b.textContent = saved ? (saved.name.length <= 6 ? `⭐ 已儲存「${saved.name}」` : '⭐ 已儲存') : '⭐ 儲存這個地址';
+  b.classList.toggle('primary', !saved);
+}
+$('destSave').onclick = () => saveCurrentDest({ showList: false });
+
+/** 以前存的地圖選點只有座標：在背景補上地址（一次查一個，查到就存回去） */
+let fillingAddr = false;
+async function fillPlaceAddresses() {
+  if (fillingAddr) return;
+  fillingAddr = true;
+  try {
+    for (const x of loadPlaces()) {
+      if (!isCoordName(x.addr) || x.addrTried) continue;
+      const a = await api.reverseGeocode([x.lon, x.lat]).catch(() => null);
+      const cur = loadPlaces();
+      const y = cur.find((z) => z.lon === x.lon && z.lat === x.lat);
+      if (!y) continue;
+      y.addrTried = true;
+      if (a) {
+        y.addr = a;
+        if (isCoordName(y.name)) y.name = a; // 名字也是座標的，直接換成地址
+      }
+      savePlaces(cur);
+      if (!$('results').hidden && $('results').querySelector('.place')) showPlaces(true);
+      await new Promise((r) => setTimeout(r, 1100)); // 地址查詢服務每秒最多 1 次
+    }
+  } finally {
+    fillingAddr = false;
+  }
+}
+
+function showPlaces(noFill = false) {
   const ul = $('results');
   const list = loadPlaces();
   ul.innerHTML = '';
@@ -482,11 +547,13 @@ function showPlaces() {
       const cur = loadPlaces();
       cur.splice(i, 1);
       savePlaces(cur);
-      showPlaces();
+      updateDestSave();
+      showPlaces(true);
     };
     ul.appendChild(li);
   });
   ul.hidden = false;
+  if (!noFill) fillPlaceAddresses();
 }
 $('favBtn').onclick = () => {
   if (S.nav) return;
@@ -890,6 +957,7 @@ async function startNav(sim) {
   S.nav.trafficTimer = setInterval(trafficTick, sim ? CONFIG.trafficRefreshMs / Number($('simSpeed').value) : CONFIG.trafficRefreshMs);
   meMarker.setIcon(NAV_ICON);
   S.nav.follow = true;
+  updateDestSave();
   if (sim) {
     S.nav.sim.start();
     const p0 = S.active.index.coords[0];
@@ -944,6 +1012,7 @@ function stopNav({ keepSpeech = false } = {}) {
   $('top').querySelectorAll('.row').forEach((el) => (el.hidden = false));
   drawRoutes(true);
   updateButtons();
+  updateDestSave();
 }
 
 // 手動拖動地圖 → 暫停跟隨，顯示「回到我的位置」
