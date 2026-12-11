@@ -41,8 +41,16 @@ const S = {
 };
 
 // ---------------------------------------------------------------- 地圖
-// 地圖方向：永遠北方朝上（使用者要求），導航時也不旋轉地圖，只轉自己位置的箭頭
-const map = L.map('map', { zoomControl: false }).setView([25.04, 121.55], 12);
+// 地圖方向：導航時預設「車頭朝上」（地圖跟著行進方向轉，像車用導航機）；
+// 點左上角指北針可切換成「北方朝上」。沒在導航時一律北方朝上。手指不能轉地圖（避免誤觸）
+const map = L.map('map', {
+  zoomControl: false,
+  rotate: true,
+  rotateControl: false,
+  touchRotate: false,
+  shiftKeyRotate: false,
+  pitchDrag: false,
+}).setView([25.04, 121.55], 12);
 L.tileLayer(CONFIG.tileUrl, { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
 const layers = {
   routes: L.layerGroup().addTo(map),
@@ -57,11 +65,34 @@ const NAV_ICON = L.divIcon({
   iconSize: [40, 40],
 });
 const meMarker = L.marker([0, 0], { icon: DOT_ICON, zIndexOffset: 1000, interactive: false });
-/** 箭頭轉向行進方向（度，0 = 北） */
+let northUp = localStorage.getItem('f14-northup') === '1';
+let meHeading = null; // 行進方向（度，0 = 北）
+/** 箭頭轉向行進方向；車頭朝上時同時轉地圖，箭頭就固定朝上 */
 function setMeHeading(deg) {
-  const el = meMarker.getElement()?.querySelector('.me-nav');
-  if (el && Number.isFinite(deg)) el.style.transform = `rotate(${Math.round(deg)}deg)`;
+  if (!Number.isFinite(deg)) return;
+  meHeading = deg;
+  if (S.nav && !northUp) {
+    const want = -deg;
+    const diff = ((want - map.getBearing() + 540) % 360) - 180;
+    if (Math.abs(diff) >= 3) map.setBearing(want); // 小抖動不轉，免得畫面晃
+  }
+  drawMeArrow();
 }
+function drawMeArrow() {
+  const el = meMarker.getElement()?.querySelector('.me-nav');
+  if (el && Number.isFinite(meHeading)) el.style.transform = `rotate(${Math.round(meHeading + map.getBearing())}deg)`;
+}
+/** 指北針跟著地圖轉，紅色指針永遠指向真正的北方 */
+function drawCompass() {
+  const svg = document.querySelector('#compass svg');
+  if (svg) svg.style.transform = `rotate(${map.getBearing()}deg)`;
+  const lbl = $('compassLbl');
+  if (lbl) lbl.textContent = northUp ? '北方朝上' : '車頭朝上';
+}
+map.on('rotate', () => {
+  drawCompass();
+  drawMeArrow();
+});
 let destMarker = null;
 const ll = (p) => [p[1], p[0]];
 
@@ -835,6 +866,8 @@ function stopNav({ keepSpeech = false } = {}) {
   S.nav.wakeLock?.release?.();
   S.nav = null;
   meMarker.setIcon(DOT_ICON);
+  meHeading = null;
+  map.setBearing(0); // 結束導航回到北方朝上
   if (S.pos) meMarker.setLatLng(ll(S.pos));
   $('recenterBtn').hidden = true;
   if (!keepSpeech) speechSynthesis?.cancel(); // 抵達時讓「導航結束」播完
@@ -862,6 +895,19 @@ $('recenterBtn').onclick = () => {
   $('recenterBtn').hidden = true;
   followMe(meMarker.getLatLng(), Math.max(map.getZoom(), 16), false);
 };
+
+// 點指北針：切換「車頭朝上／北方朝上」
+$('compass').onclick = () => {
+  northUp = !northUp;
+  localStorage.setItem('f14-northup', northUp ? '1' : '0');
+  if (northUp) map.setBearing(0);
+  else if (S.nav && Number.isFinite(meHeading)) map.setBearing(-meHeading);
+  if (S.nav && S.nav.follow !== false) followMe(meMarker.getLatLng(), map.getZoom(), false);
+  drawCompass();
+  drawMeArrow();
+  toast(northUp ? '地圖：北方朝上' : '地圖：車頭朝上（導航時跟著行進方向轉）');
+};
+drawCompass();
 
 $('navBtn').onclick = () => startNav(false);
 $('simBtn').onclick = () => startNav(true);
@@ -922,10 +968,11 @@ function followMe(latlng, zoom, animate) {
   const top = $('top').offsetHeight;
   const bottom = $('sheet').hidden ? 0 : $('sheet').offsetHeight;
   const visibleMid = (top + (size.y - bottom)) / 2;
-  const dy = visibleMid - size.y / 2; // 位置要往下移多少 px
-  const center = map.unproject(map.project(latlng, zoom).subtract([0, dy]), zoom);
-  if (zoom !== map.getZoom()) map.setView(center, zoom, { animate: false });
-  else map.panTo(center, { animate: !!animate });
+  if (zoom !== map.getZoom()) map.setView(latlng, zoom, { animate: false });
+  // 用螢幕座標算還要移多少（地圖旋轉時也正確）
+  const at = map.latLngToContainerPoint(latlng);
+  const delta = at.subtract(L.point(size.x / 2, visibleMid));
+  if (Math.abs(delta.x) + Math.abs(delta.y) > 1) map.panBy(delta, { animate: !!animate });
 }
 
 /** 每次位置更新 */

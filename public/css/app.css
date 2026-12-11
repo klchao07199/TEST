@@ -155,11 +155,11 @@ body.picking #sheet, body.picking #weather, body.picking #chips, body.picking #r
 .me-nav { width: 40px; height: 40px; transition: transform .4s ease; filter: drop-shadow(0 1px 3px rgba(0,0,0,.6)); }
 #recenterBtn { position: fixed; z-index: 1100; right: 12px; bottom: calc(38vh + 12px); box-shadow: 0 2px 8px rgba(0,0,0,.5); }
 
-/* 指北針：地圖永遠北方朝上（不旋轉），這個指針固定指向上方 */
-#compass { position: fixed; z-index: 900; left: 10px; top: calc(var(--top-h, 170px) + 8px); width: 40px; text-align: center; pointer-events: none;
+/* 指北針：跟著地圖轉，紅針永遠指真北；點一下切換車頭朝上／北方朝上 */
+#compass { position: fixed; z-index: 900; left: 10px; top: calc(var(--top-h, 170px) + 8px); width: 40px; display: flex; flex-direction: column; align-items: center; cursor: pointer;
   filter: drop-shadow(0 1px 3px rgba(0,0,0,.6)); }
-#compass svg { display: block; }
-#compass span { display: block; font-size: 12px; font-weight: 800; color: #fff; margin-top: -2px; text-shadow: 0 1px 2px #000; }
+#compass svg { display: block; transition: transform .4s ease; }
+#compass span { display: block; white-space: nowrap; font-size: 11px; font-weight: 800; color: #fff; margin-top: -2px; text-shadow: 0 1px 2px #000; }
 body.picking #compass { display: none; }
 
 /* 目的地圖釘小視窗 */
