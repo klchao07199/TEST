@@ -1,5 +1,6 @@
 // F14 交通疏通導航 — 主程式
 /* global L */
+import { speedSegments, SPEED_COLORS } from './core/traffic.js';
 import { destFromSpeech } from './core/address.js';
 import { isHighwayStep, isSilentStep, turnThresholds, cameraDistances, overSpeedRule } from './core/voice.js';
 import { CONFIG } from './config.js';
@@ -964,10 +965,18 @@ function drawRoutes(fit = false) {
   const r = S.active;
   if (!r) return;
   const line = L.polyline(r.index.coords.map(ll), { color: '#3b82f6', weight: 7 }).addTo(layers.routes);
-  for (const t of r.tunnels) L.polyline(sliceCoords(r.index, t.start, t.end).map(ll), { color: '#111827', weight: 9, opacity: 0.85 }).bindTooltip(esc(t.name)).addTo(layers.overlay);
-  for (const z of r.zones) {
-    const color = z.kind === 'jam' ? '#ef4444' : z.kind === 'incident' ? '#a855f7' : '#f97316';
-    L.polyline(sliceCoords(r.index, z.start, Math.min(z.end, r.index.length)).map(ll), { color, weight: 9 }).bindTooltip(zoneLabel(z)).addTo(layers.overlay);
+  // 路況顏色：依實測車速，未滿 20 紫色、20～59 橘色、60 以上綠色；沒有資料的路段維持藍色
+  const segLabel = { stop: '幾乎停止', slow: '車多緩慢', free: '順暢' };
+  for (const sg of speedSegments(r.matches || [], r.etag || [], r.index.length)) {
+    L.polyline(sliceCoords(r.index, sg.start, sg.end).map(ll), { color: SPEED_COLORS[sg.cls], weight: 8, opacity: 0.95 })
+      .bindTooltip(`${segLabel[sg.cls]}　車速約 ${sg.speed} km/h`)
+      .addTo(layers.overlay);
+  }
+  // 隧道：黑色細線疊在路況顏色上（還看得到車速顏色的邊）
+  for (const t of r.tunnels) L.polyline(sliceCoords(r.index, t.start, t.end).map(ll), { color: '#111827', weight: 4, opacity: 0.9 }).bindTooltip(esc(t.name)).addTo(layers.overlay);
+  // 事故、施工：紅色（紫色已經用在車速 0）
+  for (const z of r.zones.filter((x) => x.kind === 'incident')) {
+    L.polyline(sliceCoords(r.index, z.start, Math.min(z.end, r.index.length)).map(ll), { color: '#ef4444', weight: 10, dashArray: '10 8' }).bindTooltip(zoneLabel(z)).addTo(layers.overlay);
   }
   for (const c of r.cameras) {
     L.marker(ll([c.lon, c.lat]), { icon: L.divIcon({ className: 'cam-icon', html: '📷', iconSize: [22, 22] }) })
@@ -1582,4 +1591,4 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `
 loadStatus();
 startGeolocation();
 updateButtons();
-window.__f14 = { S, map }; // 除錯用
+window.__f14 = { S, map, drawRoutes }; // 除錯用

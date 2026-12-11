@@ -341,3 +341,50 @@ export function matchETagSegments(index, segs, maxDist = 80) {
   }
   return out.sort((x, y) => x.startAlong - y.startAlong);
 }
+
+/** 車速顏色（使用者指定）：未滿 20 紫色、20～59 橘色、60 以上綠色 */
+export const SPEED_COLORS = { stop: '#a855f7', slow: '#f97316', free: '#22c55e' };
+export function speedClass(kmh) {
+  if (!Number.isFinite(kmh)) return null;
+  return kmh < 20 ? 'stop' : kmh < 60 ? 'slow' : 'free';
+}
+
+/**
+ * 路線上每一段的實測車速（畫在地圖上用）：
+ *   ・ETC 區間：整段的平均車速（國道上涵蓋最完整）
+ *   ・偵測器（VD）：前後各最多 1 公里，跟鄰近偵測器各分一半；VD 比 ETC 新，重疊時以 VD 為準
+ * 相鄰同顏色的段落合併。回傳 [{ start, end, speed, cls }]（沿路線距離，公尺）
+ */
+export function speedSegments(matches = [], etag = [], length = Infinity) {
+  const pieces = [];
+  for (const e of etag) {
+    if (!(e.speed > 0) || !(e.endAlong > e.startAlong)) continue;
+    pieces.push({ start: Math.max(0, e.startAlong), end: Math.min(length, e.endAlong), speed: e.speed, pri: 0 });
+  }
+  const vds = matches.filter((m) => Number.isFinite(m.speed) && Number.isFinite(m.along)).sort((a, b) => a.along - b.along);
+  vds.forEach((m, i) => {
+    const prev = vds[i - 1];
+    const next = vds[i + 1];
+    const back = prev ? Math.min(1000, (m.along - prev.along) / 2) : 1000;
+    const fwd = next ? Math.min(1000, (next.along - m.along) / 2) : 1000;
+    pieces.push({ start: Math.max(0, m.along - back), end: Math.min(length, m.along + fwd), speed: m.speed, pri: 1 });
+  });
+  // 切成不重疊的小段：每個位置取優先度最高（VD）的資料
+  const cuts = [...new Set(pieces.flatMap((p) => [p.start, p.end]))].sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const a = cuts[i];
+    const b = cuts[i + 1];
+    if (b - a < 1) continue;
+    const mid = (a + b) / 2;
+    const cover = pieces.filter((p) => p.start <= mid && p.end >= mid).sort((x, y) => y.pri - x.pri)[0];
+    if (!cover) continue;
+    const cls = speedClass(cover.speed);
+    const last = out[out.length - 1];
+    if (last && last.cls === cls && Math.abs(last.end - a) < 1) {
+      last.end = b;
+      last.speeds.push(cover.speed);
+    } else out.push({ start: a, end: b, cls, speeds: [cover.speed] });
+  }
+  return out.map((s) => ({ start: s.start, end: s.end, cls: s.cls, speed: Math.round(Math.min(...s.speeds)) }));
+}

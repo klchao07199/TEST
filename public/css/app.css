@@ -244,3 +244,7 @@ body.navmax #recenterBtn { bottom: calc(16px + env(safe-area-inset-bottom)); }
   animation: listenPulse 1.2s ease-in-out infinite; }
 @keyframes listenPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, .6); } 50% { box-shadow: 0 0 0 22px rgba(220, 38, 38, 0); } }
 #listenText { font-size: 24px; font-weight: 700; text-align: center; color: #fff; min-height: 1.4em; }
+
+/* 路況顏色圖例 */
+.chip.legend { display: inline-flex; align-items: center; gap: 4px; }
+.chip.legend i { display: inline-block; width: 14px; height: 6px; border-radius: 3px; margin-left: 4px; }
