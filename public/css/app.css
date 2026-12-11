@@ -38,11 +38,12 @@ select { padding: 10px; border-radius: 10px; background: #1e293b; color: var(--t
 #results li.place .pn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #results li.place .pdel { flex: none; background: none; border: 1px solid var(--line); color: #94a3b8; border-radius: 8px; width: 34px; height: 30px; font-size: 14px; }
 
-#weather { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.wx { background: #1e293b; border-radius: 10px; padding: 6px 10px; font-size: 16px; line-height: 1.35; }
-.wx .lbl { display: block; color: var(--muted); font-size: 13px; }
-.wx .hint { display: block; color: var(--yellow); font-size: 14px; }
-.wx b { font-size: 18px; }
+#weather { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.wx { background: #1e293b; border-radius: 10px; padding: 6px 10px; font-size: 19px; line-height: 1.3; }
+.wx .lbl { display: block; color: var(--muted); font-size: 14px; }
+.wx .hint { display: block; color: var(--yellow); font-size: 16px; }
+.wx b { font-size: 22px; }
+.wx .arr { display: block; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 19px; font-weight: 800; color: #60a5fa; }
 #chips { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 .chip { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: #1e293b; border: 1px solid var(--line); color: var(--muted); }
 .chip.live { color: #bbf7d0; border-color: #166534; }
@@ -155,3 +156,8 @@ body.picking #compass { display: none; }
 .dest-pop { min-width: 180px; }
 .dest-pop .dn { font-size: 15px; font-weight: 700; margin-bottom: 8px; color: #0f172a; }
 .dest-pop .btn { width: 100%; font-size: 15px; padding: 8px 10px; }
+
+/* 天氣字型加大後：每項一行、太長就換行，兩欄平均分配寬度 */
+.wx { min-width: 0; overflow-wrap: anywhere; }
+.wx .wxi { display: block; white-space: normal; margin-right: 0; }
+@media (max-width: 360px) { .wx { font-size: 17px; padding: 6px 8px; } .wx b { font-size: 19px; } .wx .arr { font-size: 17px; } }

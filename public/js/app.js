@@ -154,10 +154,10 @@ function startGeolocation() {
 function wxHTML(w) {
   if (!w) return '—';
   const rain = w.rain > 0 ? `<b>下雨</b> ${w.rain} mm` : '無雨';
-  const prob = Number.isFinite(w.precipProb) ? `（機率 ${w.precipProb}%）` : '';
+  const prob = Number.isFinite(w.precipProb) ? ` 機率${w.precipProb}%` : '';
   const x = w.extra;
   const extra = x ? `<span class="wxi${x.warn ? ' warn' : ''}">${x.icon} ${esc(x.text)}</span>` : '';
-  return `${w.icon} ${w.text}　<b>${w.temp}°C</b><br><span class="wxi">☔ ${rain}${prob}</span><span class="wxi">💨 風 ${w.wind} km/h</span><br>${extra}`;
+  return `${w.icon} ${w.text}　<b>${w.temp}°C</b><span class="wxi">☔ ${rain}${prob}</span><span class="wxi">💨 風 ${w.wind} km/h</span>${extra}`;
 }
 
 async function refreshWeather() {
@@ -180,9 +180,12 @@ async function refreshWeather() {
     try {
       const w = await api.fetchWeather(S.dest, arrive);
       const at = w.at || w.now;
-      const lbl = $('wxDest').querySelector('.lbl');
-      lbl.textContent = r ? `目的地（${fmtClock(arrive)} 抵達時）` : '目的地（目前）';
+      $('wxDest').querySelector('.lbl').textContent = r ? '目的地（抵達時）' : '目的地（目前）';
       $('wxDest').querySelector('.val').innerHTML = wxHTML(at);
+      // 抵達時間放在天氣資訊下面
+      const arr = $('wxDest').querySelector('.arr');
+      arr.hidden = !r;
+      if (r) arr.textContent = `🕗 ${fmtClock(arrive)} 抵達`;
       S.wxDest = at;
       S.wxDestArrive = r ? arrive : null;
     } catch {
