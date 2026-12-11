@@ -34,7 +34,12 @@ const byCls = (cls, freeway, highway, city) => (cls === 'freeway' ? freeway : cl
  */
 export function avgLaneSpeed(lanes) {
   const ok = (lanes || []).filter((l) => Number.isFinite(l.speed) && l.speed > 0);
-  if (!ok.length) return null;
+  if (!ok.length) {
+    // 所有車道車速都是 0：占有率高 → 車子停在偵測器上（完全塞住），回傳 0；
+    // 占有率低 → 這一分鐘根本沒車經過，不是塞車，當作沒有資料
+    const occ = avgLaneOcc(lanes);
+    return occ !== null && occ >= STOP_OCC_PCT ? 0 : null;
+  }
   const withCars = ok.filter((l) => Number.isFinite(l.cars) && l.cars > 0);
   if (withCars.length) {
     const n = withCars.reduce((a, l) => a + l.cars, 0);
@@ -42,6 +47,9 @@ export function avgLaneSpeed(lanes) {
   }
   return ok.reduce((a, l) => a + l.speed, 0) / ok.length;
 }
+
+/** 車速 0 時，占有率達到這個百分比才算「車停著」（不是沒車） */
+export const STOP_OCC_PCT = 30;
 
 /** 平均有效車道占有率（%），無資料回傳 null */
 export function avgLaneOcc(lanes) {
@@ -342,11 +350,43 @@ export function matchETagSegments(index, segs, maxDist = 80) {
   return out.sort((x, y) => x.startAlong - y.startAlong);
 }
 
-/** 車速顏色（使用者指定）：未滿 20 咖啡色、20～39 紅色、40～59 橘色、60 以上綠色 */
-export const SPEED_COLORS = { stop: '#8b4513', jam: '#ef4444', slow: '#f97316', free: '#22c55e' };
-export function speedClass(kmh) {
+/**
+ * 車速顏色（使用者指定）：
+ *   車速 0 而且持續 2 分鐘以上 深咖啡色；未滿 20 咖啡色；20～39 紅色；40～59 橘色；60 以上綠色
+ */
+export const SPEED_COLORS = { halt: '#3b1a08', stop: '#8b4513', jam: '#ef4444', slow: '#f97316', free: '#22c55e' };
+export const HALT_SEC = 120;
+export function speedClass(kmh, stoppedSec = 0) {
   if (!Number.isFinite(kmh)) return null;
+  if (kmh < 1 && stoppedSec >= HALT_SEC) return 'halt';
   return kmh < 20 ? 'stop' : kmh < 40 ? 'jam' : kmh < 60 ? 'slow' : 'free';
+}
+
+/**
+ * 記錄每個偵測器（方向）車速 0 從什麼時候開始：
+ * 用偵測器資料本身的時間（沒有才用現在時間）；車速大於 0 就重新計時；5 分鐘沒更新的紀錄丟掉
+ */
+export class StopTracker {
+  constructor() {
+    this.map = new Map(); // key -> { since, last }
+  }
+  update(matches, nowSec = Date.now() / 1000) {
+    for (const m of matches || []) {
+      if (!m.key || !Number.isFinite(m.speed)) continue;
+      const t = Number.isFinite(Date.parse(m.time)) ? Date.parse(m.time) / 1000 : nowSec;
+      if (m.speed < 1) {
+        const e = this.map.get(m.key);
+        if (e) e.last = Math.max(e.last, t);
+        else this.map.set(m.key, { since: t, last: t });
+      } else this.map.delete(m.key);
+    }
+    for (const [k, e] of this.map) if (nowSec - e.last > 300) this.map.delete(k);
+  }
+  /** 這個偵測器已經連續停住幾秒（沒停住回傳 0） */
+  stoppedSec(key) {
+    const e = this.map.get(key);
+    return e ? e.last - e.since : 0;
+  }
 }
 
 /**
@@ -367,7 +407,7 @@ export function speedSegments(matches = [], etag = [], length = Infinity) {
     const next = vds[i + 1];
     const back = prev ? Math.min(1000, (m.along - prev.along) / 2) : 1000;
     const fwd = next ? Math.min(1000, (next.along - m.along) / 2) : 1000;
-    pieces.push({ start: Math.max(0, m.along - back), end: Math.min(length, m.along + fwd), speed: m.speed, pri: 1 });
+    pieces.push({ start: Math.max(0, m.along - back), end: Math.min(length, m.along + fwd), speed: m.speed, stopped: m.stoppedSec || 0, pri: 1 });
   });
   // 切成不重疊的小段：每個位置取優先度最高（VD）的資料
   const cuts = [...new Set(pieces.flatMap((p) => [p.start, p.end]))].sort((a, b) => a - b);
@@ -379,7 +419,7 @@ export function speedSegments(matches = [], etag = [], length = Infinity) {
     const mid = (a + b) / 2;
     const cover = pieces.filter((p) => p.start <= mid && p.end >= mid).sort((x, y) => y.pri - x.pri)[0];
     if (!cover) continue;
-    const cls = speedClass(cover.speed);
+    const cls = speedClass(cover.speed, cover.stopped || 0);
     const last = out[out.length - 1];
     if (last && last.cls === cls && Math.abs(last.end - a) < 1) {
       last.end = b;

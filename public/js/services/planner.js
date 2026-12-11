@@ -32,6 +32,11 @@ export function evaluate(r, ctx = {}, currentAlong = 0) {
   // 個人行車紀錄：只補在沒有即時偵測器的地方（附近 500 m 內有偵測器就不用）
   for (const t of traceMatches(r.index, ctx.trace)) if (!matches.some((m) => Math.abs(m.along - t.along) < 500)) matches.push(t);
   matches.sort((a, b) => a.along - b.along);
+  // 車速 0 持續多久（地圖上停住 2 分鐘以上畫深咖啡色）
+  if (ctx.stops) {
+    ctx.stops.update(matches.filter((m) => m.key), nowSec);
+    for (const m of matches) m.stoppedSec = m.key ? ctx.stops.stoppedSec(m.key) : 0;
+  }
   if (ctx.history) {
     markForming(matches, ctx.history, {}, nowSec);
     for (const m of matches) m.slope = speedSlope(ctx.history.samples(m.key), nowSec);

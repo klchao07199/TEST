@@ -80,7 +80,7 @@ export function predictedDurations(index, baseSegDur, matches, { currentAlong = 
     const v = predictSpeed(m.speed, m.slope || 0, arrive, hist);
     m.predicted = Math.round(v);
     m.arriveSec = arrive;
-    const ms = v / 3.6;
+    const ms = Math.max(v, PREDICT.minKmh) / 3.6; // 車速 0（完全停住）也不能讓時間變成無限大
     const a = segAt(index, m.along - influence / 2);
     const b = segAt(index, m.along + influence / 2);
     for (let i = a; i <= b && i < dur.length; i++) {

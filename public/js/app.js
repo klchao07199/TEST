@@ -1,6 +1,6 @@
 // F14 交通疏通導航 — 主程式
 /* global L */
-import { speedSegments, SPEED_COLORS } from './core/traffic.js';
+import { speedSegments, SPEED_COLORS, StopTracker } from './core/traffic.js';
 import { destFromSpeech } from './core/address.js';
 import { isHighwayStep, isSilentStep, turnThresholds, cameraDistances, overSpeedRule } from './core/voice.js';
 import { CONFIG } from './config.js';
@@ -32,7 +32,7 @@ const S = {
   routes: [],
   active: null,
   live: false, // 是否取得國道即時資料（否則使用模擬路況）
-  ctx: { vds: [], etag: [], incidents: [], notices: [], hov3: localStorage.getItem('f14-hov3') === '1', history: new SpeedHistory(), trace: new Map(), now: Date.now() },
+  ctx: { vds: [], etag: [], incidents: [], notices: [], hov3: localStorage.getItem('f14-hov3') === '1', history: new SpeedHistory(), stops: new StopTracker(), trace: new Map(), now: Date.now() },
   recorder: new TraceRecorder(), // 個人行車紀錄
   cctv: [],
   osm: { tunnels: [], cameras: [] },
@@ -966,7 +966,7 @@ function drawRoutes(fit = false) {
   if (!r) return;
   const line = L.polyline(r.index.coords.map(ll), { color: '#3b82f6', weight: 7 }).addTo(layers.routes);
   // 路況顏色：依實測車速，未滿 20 咖啡色、20～39 紅色、40～59 橘色、60 以上綠色；沒有資料的路段維持藍色
-  const segLabel = { stop: '幾乎停止', jam: '壅塞', slow: '車多緩慢', free: '順暢' };
+  const segLabel = { halt: '完全停住 2 分鐘以上', stop: '幾乎停止', jam: '壅塞', slow: '車多緩慢', free: '順暢' };
   for (const sg of speedSegments(r.matches || [], r.etag || [], r.index.length)) {
     L.polyline(sliceCoords(r.index, sg.start, sg.end).map(ll), { color: SPEED_COLORS[sg.cls], weight: 8, opacity: 0.95 })
       .bindTooltip(`${segLabel[sg.cls]}　車速約 ${sg.speed} km/h`)

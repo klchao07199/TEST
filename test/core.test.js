@@ -601,3 +601,24 @@ test('路況顏色：<20 咖啡、20～39 紅、40～59 橘、60+ 綠，依車�
   assert.equal(segs[1].end, 7000);
   assert.equal(segs[1].speed, 5);
 });
+
+test('車速 0 持續 2 分鐘以上：深咖啡色；沒車經過不算停住', async () => {
+  const { avgLaneSpeed, StopTracker, speedClass, speedSegments } = await import('../public/js/core/traffic.js');
+  // 車道都 0、占有率高 → 車子停在偵測器上
+  assert.equal(avgLaneSpeed([{ speed: 0, occ: 80 }, { speed: 0, occ: 60 }]), 0);
+  // 車道都 0、占有率 0 → 沒車經過，不是塞車
+  assert.equal(avgLaneSpeed([{ speed: 0, occ: 0 }, { speed: 0, occ: 0 }]), null);
+  const st = new StopTracker();
+  const t0 = Date.parse('2026-12-11T08:00:00+08:00') / 1000;
+  const at = (sec) => new Date((t0 + sec) * 1000).toISOString();
+  st.update([{ key: 'A#0', speed: 0, time: at(0) }], t0);
+  st.update([{ key: 'A#0', speed: 0, time: at(60) }], t0 + 60);
+  assert.equal(st.stoppedSec('A#0'), 60);
+  assert.equal(speedClass(0, st.stoppedSec('A#0')), 'stop', '停 1 分鐘：咖啡色');
+  st.update([{ key: 'A#0', speed: 0, time: at(120) }], t0 + 120);
+  assert.equal(speedClass(0, st.stoppedSec('A#0')), 'halt', '停 2 分鐘：深咖啡色');
+  st.update([{ key: 'A#0', speed: 12, time: at(180) }], t0 + 180);
+  assert.equal(st.stoppedSec('A#0'), 0, '動了就重新計時');
+  const segs = speedSegments([{ along: 3000, speed: 0, stoppedSec: 150 }], [], 10000);
+  assert.equal(segs[0].cls, 'halt');
+});
