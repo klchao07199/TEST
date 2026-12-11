@@ -5,7 +5,7 @@ import { destFromSpeech } from './core/address.js';
 import { isHighwayStep, isSilentStep, turnThresholds, cameraDistances, overSpeedRule } from './core/voice.js';
 import { CONFIG } from './config.js';
 import { weatherSpeech, specialWeather } from './core/weather-codes.js';
-import { pickHighwayPreferred } from './core/highway.js';
+import { pickHighwayPreferred, hwPointsFromData } from './core/highway.js';
 import { projectOnRoute, bboxOf, timeAtAlong, segAt, pointAtAlong, haversine, bearingAtAlong } from './core/geo.js';
 import { SpeedHistory, warningState, DEFAULTS as TRAFFIC } from './core/traffic.js';
 import { tunnelsFromWays, tunnelsFromOsrm, tunnelsFromVDs, mergeTunnelLists, tunnelLaneReport, tunnelCameras } from './core/tunnel.js';
@@ -1022,6 +1022,12 @@ $('musicResume').onchange = () => {
   applyAudioSession();
   toast(musicResume ? '語音播報時會暫停音樂，說完自動恢復' : '語音改用系統預設方式播放（如果開啟時語音沒聲音，請保持關閉）', 5000);
 };
+
+// 內建的國道／快速公路主線點位：不靠即時偵測器也找得到「上國道」的路線（隨 App 一起快取在手機）
+fetch('data/hw-points.json')
+  .then((r) => (r.ok ? r.json() : null))
+  .then((d) => (S.ctx.hwPoints = hwPointsFromData(d)))
+  .catch(() => {});
 
 // 國道／快速道路優先（記在手機上）：改了就重新規劃
 $('hwPref').checked = S.ctx.preferHighway;

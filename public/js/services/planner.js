@@ -126,7 +126,7 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [], budgetMs 
   // 國道／快速道路優先：另外用沿途國道偵測器當經過點，逼出走國道的路線
   const hwP = ctx.preferHighway
     ? within(
-        Promise.allSettled(highwayVias(origin, dest, ctx.vds).map((v) => deps.fetchRoutes([origin, v.p, dest], { alternatives: 0 }))).then((res) =>
+        Promise.allSettled(highwayVias(origin, dest, [...(ctx.vds || []), ...(ctx.hwPoints || [])]).map((v) => deps.fetchRoutes([origin, ...v.ps, dest], { alternatives: 0, bearings: [null, ...(v.brgs || v.ps.map(() => null)), null] }))).then((res) =>
           res.filter((x) => x.status === 'fulfilled' && x.value?.[0]).map((x) => Object.assign(evaluate(wrapRoute(x.value[0]), ctx), { hwCand: true })),
         ),
         3000,

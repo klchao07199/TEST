@@ -59,12 +59,14 @@ async function getJSON(url, opt = {}) {
 
 // ---------- 路徑規劃（OSRM） ----------
 /** points: [[lon,lat], ...] ；回傳 OSRM routes[] */
-export async function fetchRoutes(points, { alternatives = 3 } = {}) {
+export async function fetchRoutes(points, { alternatives = 3, bearings = null } = {}) {
   const coords = points.map((p) => `${p[0].toFixed(6)},${p[1].toFixed(6)}`).join(';');
   const alt = points.length === 2 ? alternatives : false;
+  // bearings：指定經過點的行車方向（國道經過點用，才不會對到高架橋下的平面道路或對向車道）
+  const brg = bearings?.some(Number.isFinite) ? `&bearings=${bearings.map((b) => (Number.isFinite(b) ? `${Math.round((b + 360) % 360)},45` : '')).join(';')}` : '';
   const url =
     `${CONFIG.osrmUrl}/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true` +
-    `&annotations=duration,distance&alternatives=${alt}`;
+    `&annotations=duration,distance&alternatives=${alt}${brg}`;
   const j = await getJSON(url, { timeout: 20000 });
   if (j.code !== 'Ok') throw new Error(`路徑規劃失敗：${j.message || j.code}`);
   return j.routes;

@@ -708,8 +708,19 @@ test('國道優先：里程計算、經過點、挑路線', async () => {
   assert.deepEqual(v.map((x) => x.road).sort(), ['國道1號', '國道3號']);
   assert.deepEqual(highwayVias(o, [120.70, 24.16], vds), [], '短程不找');
   // 挑路線：快 1 小時（市區 0 km）vs 慢 10 分鐘（國道 80 km）→ 選國道；慢 40 分鐘 → 太慢不選
-  const mk = (t, hw) => ({ trafficDuration: t, hwMeters: hw, raw: {} });
-  const fast = mk(3600, 0), hw = mk(4200, 80000), slow = mk(6000, 120000);
-  assert.equal(pickHighwayPreferred([fast, hw, slow]), hw);
+  const mk = (t, hw, dist) => ({ trafficDuration: t, hwMeters: hw, raw: { distance: dist } });
+  const fast = mk(3600, 0, 70000), hw = mk(4200, 80000, 85000), slow = mk(6000, 120000, 125000);
+  assert.equal(pickHighwayPreferred([fast, hw, slow]), hw, '少走 65 km 平面道路、多 10 分鐘 → 選國道');
   assert.equal(pickHighwayPreferred([fast]), null, '沒有國道路線 → 照最快');
+});
+
+test('國道優先：國道里程只多一點點，不值得多花時間', async () => {
+  const { pickHighwayPreferred } = await import('../public/js/core/highway.js');
+  const mk = (t, hw, dist) => ({ trafficDuration: t, hwMeters: hw, raw: { distance: dist } });
+  const fast = mk(2580, 35300, 41000), longer = mk(3240, 48200, 51000); // 台南→高雄：平面少 0.7 km、多 11 分鐘 → 不換
+  assert.equal(pickHighwayPreferred([fast, longer]), fast);
+  const zl = mk(2160, 32900, 36000), zl2 = mk(2760, 40500, 43000); // 中壢→新竹：平面反而更多 → 不換
+  assert.equal(pickHighwayPreferred([zl, zl2]), zl);
+  const city = mk(1920, 11400, 28700), ring = mk(2100, 33700, 36000); // 北屯→彰化：平面少 15 km、多 3 分鐘 → 換
+  assert.equal(pickHighwayPreferred([city, ring]), ring);
 });
