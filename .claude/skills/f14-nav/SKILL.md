@@ -111,3 +111,11 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
 - 找不到門牌：同時抓的 Overpass 門牌資料（`addrQuery`，手機直連 overpass-api.de，2 秒後同時走 `/api/addr`，最多 6 秒）用 `locateHouse` 依同側單雙號內插推算，標「依附近 X、Y 號推算」。再不行才帶到該鄉鎮的那條路。
 - Cloudflare 連 overpass-api.de 會被拒（521），`_worker.js` 的 `overpassFetch` 依序試其他公開 Overpass 站，但常逾時；不要只靠後端。容器也連不到 Overpass，推算流程用 Playwright 假資料測（`infer.cjs`）。
 - 驗證用 20 個全台真實地址（`addrs.txt` + `many.cjs`）在線上網站跑，必須逐筆看鄉鎮和號碼是否正確，不能只看「有結果」。
+
+## 十二、手機轉向（v75）
+
+- iPhone 直→橫→直之後，Leaflet 可能記住轉向途中的尺寸（`map._size`），`followMe` 之後永遠把飛機放到錯的位置（甚至畫面外）。
+- `followMe` 每次先比對 `map.getContainer()` 實際寬高與 `map.getSize()`，不同就 `invalidateSize`。
+- `orientationchange`／`screen.orientation change`／寬度改變的 `resize` → `afterRotate()` 在 0.1／0.4／1／2 秒各做一次：捲回頂端、重量地圖、導航中恢復跟隨並置中。
+- viewport 加 `maximum-scale=1`，CSS `text-size-adjust: 100%`（避免橫放自動放大）。
+- 測法 `rot2.cjs`：轉回直立後手動把 `map._size` 設成橫向尺寸模擬 iPhone，再看 GPS 更新後是否回到中央。

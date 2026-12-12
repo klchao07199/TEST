@@ -1569,6 +1569,10 @@ async function trafficTick() {
  * 而不是整個螢幕的正中間（會被上方資訊或提示訊息蓋住）
  */
 function followMe(latlng, zoom, animate) {
+  // iPhone 轉橫再轉直時，地圖可能記住轉向途中量到的尺寸 → 之後置中永遠算錯；每次都先核對實際尺寸
+  const box = map.getContainer();
+  const cached = map.getSize();
+  if (box.clientWidth && (box.clientWidth !== cached.x || box.clientHeight !== cached.y)) map.invalidateSize({ pan: false });
   const size = map.getSize();
   const top = $('top').offsetHeight;
   const bottom = $('sheet').hidden ? 0 : $('sheet').offsetHeight;
@@ -2169,6 +2173,30 @@ $('installClose').onclick = () => {
 };
 // 警告與隧道面板放在上方資訊列的正下方（資訊列高度會隨天氣文字變動）
 new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `${$('top').offsetHeight}px`)).observe($('top'));
+
+// 手機轉向（直↔橫）：等版面排好後重新量地圖尺寸、捲回頂端；導航中把飛機放回畫面中央並恢復跟隨
+function afterRotate() {
+  window.scrollTo(0, 0);
+  document.documentElement.style.setProperty('--top-h', `${$('top').offsetHeight}px`);
+  map.invalidateSize({ pan: false });
+  if (!S.nav) return;
+  S.nav.follow = true;
+  $('recenterBtn').hidden = true;
+  if (!northUp && Number.isFinite(meHeading)) map.setBearing(-meHeading);
+  followMe(meMarker.getLatLng(), map.getZoom(), false);
+  drawMeArrow();
+}
+function onRotate() {
+  for (const ms of [100, 400, 1000, 2000]) setTimeout(afterRotate, ms); // iPhone 轉向動畫期間尺寸會變好幾次
+}
+window.addEventListener('orientationchange', onRotate);
+screen.orientation?.addEventListener?.('change', onRotate);
+let lastW = innerWidth;
+window.addEventListener('resize', () => {
+  if (innerWidth === lastW) return; // 只有寬度變（轉向）才處理，鍵盤彈出不算
+  lastW = innerWidth;
+  onRotate();
+});
 loadStatus();
 startGeolocation();
 updateButtons();
