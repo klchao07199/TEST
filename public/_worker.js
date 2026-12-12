@@ -5,6 +5,7 @@
 //   - /api/gmaps：Google 地圖分享短網址 → 讀出它跳轉到哪個網址（不開 Google 頁面、不儲存任何東西）
 //   - /api/geo：地址／地標搜尋的備援（手機直接查 Nominatim、Photon 失敗時才用；不儲存任何查詢）
 //   - /api/addr：某鄉鎮區某條路已登錄的門牌（OpenStreetMap Overpass，固定查詢格式；推算找不到的門牌位置用，不儲存）
+//   - /api/route：路線規劃的備援（手機直接連兩台路線伺服器都不順時才用；固定格式、不儲存）
 //   - /api/status：告訴手機目前是 Cloudflare 版
 
 // 與 public/js/core/osm.js 的 overpassQuery 相同（本檔不能 import，Cloudflare Pages 直接執行；測試會比對兩者一致）
@@ -157,6 +158,28 @@ async function addr(url) {
   }
 }
 
+// 路線規劃備援：只轉送 OSRM 格式的路線查詢到兩台免費路線伺服器；不快取、不記錄
+// 與 server.js 的 ROUTE_PATH 相同（測試會比對）
+const ROUTE_PATH = /^\/route\/v1\/driving\/[0-9.,;-]{7,3000}\?[A-Za-z0-9_=&.,;-]{0,3000}$/;
+const ROUTERS = ['https://router.project-osrm.org', 'https://routing.openstreetmap.de/routed-car'];
+async function route(url) {
+  const path = url.searchParams.get('p') || '';
+  if (!ROUTE_PATH.test(path)) return json({ error: '路線查詢格式不對' }, 400);
+  let last = '';
+  for (const [i, base] of ROUTERS.entries()) {
+    try {
+      const r = await fetch(base + path, { headers: { 'user-agent': 'F14-navigation/1.0 (+https://f14-1vl.pages.dev)' }, signal: AbortSignal.timeout(i ? 8000 : 5000) });
+      const text = await r.text();
+      const j = JSON.parse(text);
+      if (j.code === 'Ok' || j.code === 'NoRoute' || i === ROUTERS.length - 1) return new Response(text, { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+      last = j.code;
+    } catch (e) {
+      last = String(e.message || e);
+    }
+  }
+  return json({ error: last }, 502);
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -167,6 +190,7 @@ export default {
       if (p === '/api/gmaps') return await gmaps(url);
       if (p === '/api/geo') return await geo(url);
       if (p === '/api/addr') return await addr(url);
+      if (p === '/api/route') return await route(url);
       const m = /^\/raw\/(fw|thb|thbcctv|moi)\/(.+)$/.exec(p);
       if (m) return await raw(m[1], m[2]);
       if (p.startsWith('/api/')) return json({ error: 'Cloudflare 版不提供此功能' }, 404);

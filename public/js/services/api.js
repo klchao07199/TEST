@@ -67,32 +67,58 @@ export async function fetchRoutes(points, { alternatives = 3, bearings = null } 
   const path =
     `/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true` +
     `&annotations=duration,distance&alternatives=${alt}${brg}`;
-  const ask = async (base, timeout) => {
-    const j = await getJSON(base + path, { timeout });
-    if (j.code !== 'Ok') throw Object.assign(new Error(`路徑規劃失敗：${j.message || j.code}`), { final: j.code === 'NoRoute' });
-    return j.routes;
+  // OSRM 找不到路時回 400 + {code:'NoRoute'}：也要讀內容，才分得出「沒有路」和「伺服器壞了」
+  const ask = async (url, timeout) => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeout);
+    try {
+      const r = await fetch(url, { signal: ctl.signal });
+      const j = await r.json().catch(() => ({}));
+      if (j.code === 'Ok') return j.routes;
+      throw Object.assign(new Error(`路徑規劃失敗：${j.message || j.code || r.status}`), { final: j.code === 'NoRoute', status: r.status });
+    } finally {
+      clearTimeout(timer);
+    }
   };
-  // 先問 OSRM 公開伺服器；5 秒沒回應（或失敗）就同時問備援的 FOSSGIS 伺服器（同樣免費、同樣格式），誰先成功用誰
+  // 三條路互相補位，誰先成功用誰：
+  //   1. 直接問 OSRM 公開伺服器
+  //   2. 3 秒沒回應（或失敗）→ 同時直接問 FOSSGIS 備援伺服器（同樣免費、同樣格式）
+  //   3. 6 秒還沒結果（或前兩條都失敗）→ 再經由本網站轉送（/api/route，不儲存）。
+  //      手機網路一時卡住、某台伺服器連不上時，走網站本身這條連線通常還是通的
+  // 三條都失敗才算失敗，錯誤訊息用中文
   return new Promise((resolve, reject) => {
     let done = false;
     let fails = 0;
-    let backupStarted = false;
-    let firstErr = null;
+    let errs = [];
+    const started = new Set();
     const ok = (r) => !done && ((done = true), resolve(r));
     const bad = (e) => {
       if (done) return;
-      firstErr ??= e;
-      if (++fails >= 2) return reject(firstErr);
-      startBackup();
+      errs.push(e);
+      fails++;
+      if (fails >= 3) return reject(routeError(errs));
+      if (!started.has('backup')) start('backup');
+      else if (fails >= 2 || !started.has('proxy')) start('proxy');
     };
-    const startBackup = () => {
-      if (backupStarted || done) return;
-      backupStarted = true;
-      ask(CONFIG.osrmBackupUrl, 20000).then(ok, bad);
+    const start = (k) => {
+      if (started.has(k) || done) return;
+      started.add(k);
+      if (k === 'osrm') ask(CONFIG.osrmUrl + path, 10000).then(ok, bad);
+      if (k === 'backup') ask(CONFIG.osrmBackupUrl + path, 10000).then(ok, bad);
+      if (k === 'proxy') ask(`api/route?p=${encodeURIComponent(path)}`, 16000).then(ok, bad);
     };
-    ask(CONFIG.osrmUrl, 20000).then(ok, (e) => (e.final ? (fails++, firstErr = e, startBackup()) : bad(e)));
-    setTimeout(startBackup, 5000);
+    start('osrm');
+    setTimeout(() => start('backup'), 3000);
+    setTimeout(() => start('proxy'), 6000);
   });
+}
+
+/** 路線查詢全部失敗時，給使用者看得懂的中文原因 */
+function routeError(errs) {
+  const noRoute = errs.find((e) => e.final);
+  if (noRoute) return Object.assign(new Error('這兩點之間找不到可以開車到達的路線'), { final: true });
+  const busy = errs.some((e) => e.status === 429);
+  return new Error(busy ? '路線伺服器目前太忙，請過幾秒再按一次「規劃路線」' : '路線伺服器沒有回應（手機網路可能不穩），請再按一次「規劃路線」');
 }
 
 // ---------- 地點搜尋 ----------

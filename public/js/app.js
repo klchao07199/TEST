@@ -905,7 +905,7 @@ async function replanStops() {
     feat.fast.then(again);
     feat.all.then(again);
   } catch (e) {
-    toast(`重新規劃失敗：${e.message}`, 5000);
+    toast(`重新規劃失敗：${zhError(e)}`, 5000);
   } finally {
     if (S.nav) S.nav.rerouting = false;
   }
@@ -1130,6 +1130,15 @@ function lateTraffic(planId) {
   renderRoutes();
 }
 
+/** 瀏覽器的英文連線錯誤（Fetch is aborted、Load failed…）換成看得懂的中文 */
+function zhError(e) {
+  const m = String(e?.message || e || '');
+  if (/[\u4e00-\u9fff]/.test(m)) return m;
+  if (/abort|timeout|timed out/i.test(m)) return '伺服器太久沒有回應（手機網路可能不穩），請再試一次';
+  if (/load failed|failed to fetch|network/i.test(m)) return '連不上伺服器（手機網路可能中斷），請再試一次';
+  return m;
+}
+
 async function plan() {
   const from = here();
   if (!from) return toast('還在定位中，抓不到你的位置：請確認定位已開啟（設定 > 隱私權 > 定位服務），或在「起點」輸入地點', 7000);
@@ -1193,7 +1202,7 @@ async function plan() {
     }
     refreshWeather();
   } catch (e) {
-    $('routeList').innerHTML = `<span class="muted">規劃失敗：${e.message}</span>`;
+    $('routeList').innerHTML = `<span class="muted">規劃失敗：${zhError(e)}</span>`;
   } finally {
     updateButtons();
     $('planBtn').disabled = false;
@@ -1988,7 +1997,7 @@ async function reroute(p, why) {
       S.nav.sim?.jumpTo(0);
     }
   } catch (e) {
-    toast(`重新規劃失敗：${e.message}`);
+    toast(`重新規劃失敗：${zhError(e)}`);
   } finally {
     if (S.nav) S.nav.rerouting = false;
   }

@@ -907,3 +907,20 @@ test('縣市簡寫：彰化旭光路190號', async () => {
   assert.equal(parseTwAddress('彰化縣彰化市旭光路190號').county, '彰化縣');
   assert.equal(parseTwAddress('旭光路190號').road, '旭光路');
 });
+
+test('_worker.js 與 server.js 的 /api/route 只接受路線查詢格式', async () => {
+  const fs = await import('node:fs/promises');
+  const pats = [];
+  for (const f of ['../public/_worker.js', '../server.js']) {
+    const src = await fs.readFile(new URL(f, import.meta.url), 'utf8');
+    pats.push(src.match(/const ROUTE_PATH = (\/.*\/);/)[1]);
+  }
+  assert.equal(pats[0], pats[1]);
+  const re = new Function(`return ${pats[0]}`)();
+  const ok = '/route/v1/driving/121.601100,23.993000;121.610000,23.980000?overview=full&geometries=geojson&steps=true&annotations=duration,distance&alternatives=3';
+  assert.ok(re.test(ok));
+  assert.ok(re.test('/route/v1/driving/120.1,24.1;120.2,24.2;120.3,24.3?overview=full&alternatives=false&bearings=;90,45;'));
+  assert.ok(!re.test('/table/v1/driving/120.1,24.1;120.2,24.2'));
+  assert.ok(!re.test('/route/v1/driving/120.1,24.1;120.2,24.2?x=<script>'));
+  assert.ok(!re.test('//evil.com/route/v1/driving/1,2;3,4?a=b'));
+});

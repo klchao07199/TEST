@@ -164,6 +164,26 @@ async function geoProxy(sp) {
   }
 }
 
+// 路線規劃備援（與 _worker.js 的 route 相同）：只轉送固定格式到兩台免費路線伺服器，不儲存
+const ROUTE_PATH = /^\/route\/v1\/driving\/[0-9.,;-]{7,3000}\?[A-Za-z0-9_=&.,;-]{0,3000}$/;
+const ROUTERS = ['https://router.project-osrm.org', 'https://routing.openstreetmap.de/routed-car'];
+async function routeProxy(sp) {
+  const path = sp.get('p') || '';
+  if (!ROUTE_PATH.test(path)) return [400, { error: '路線查詢格式不對' }];
+  let last = '';
+  for (const [i, base] of ROUTERS.entries()) {
+    try {
+      const r = await fetch(base + path, { headers: { 'user-agent': 'F14-navigation/1.0 (+https://f14-1vl.pages.dev)' }, signal: AbortSignal.timeout(i ? 8000 : 5000) });
+      const j = JSON.parse(await r.text());
+      if (j.code === 'Ok' || j.code === 'NoRoute' || i === ROUTERS.length - 1) return [r.status, j];
+      last = j.code;
+    } catch (e) {
+      last = String(e.message || e);
+    }
+  }
+  return [502, { error: last }];
+}
+
 // 與 public/js/core/address.js 的 addrQuery 相同（測試會比對）
 function addrQuery(county, dist, street) {
   const area = dist
@@ -225,6 +245,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (url.pathname === '/api/geo') return sendJSON(res, ...(await geoProxy(url.searchParams)));
     if (url.pathname === '/api/addr') return sendJSON(res, ...(await addrProxy(url.searchParams)));
+    if (url.pathname === '/api/route') return sendJSON(res, ...(await routeProxy(url.searchParams)));
     if (url.pathname === '/api/gmaps') return sendJSON(res, ...(await resolveGmaps(url.searchParams.get('u') || '')));
     const handler = api[url.pathname];
     if (handler) {
