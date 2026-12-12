@@ -279,6 +279,12 @@ function onGeoFix(p) {
     refreshWeather();
     updateButtons();
   }
+  if (S.pendingNav && !S.nav && S.active?.alley.valid) {
+    S.pendingNav = false;
+    updateButtons();
+    startNav(false);
+    return;
+  }
   if (!S.nav?.sim) {
     meMarker.setLatLng(ll(pos)).addTo(map);
     if (S.nav) onPosition(pos, S.speedKmh);
@@ -934,10 +940,10 @@ map.on('popupclose', () => document.body.classList.remove('popup-open'));
 function popupPad() {
   const land = document.body.classList.contains('land');
   const sheet = $('sheet');
-  const sheetH = land || getComputedStyle(sheet).display === 'none' ? 0 : sheet.offsetHeight;
+  const sheetH = land || getComputedStyle(sheet).display === 'none' ? 0 : sheet.getBoundingClientRect().height;
   return {
     autoPan: true,
-    autoPanPaddingTopLeft: L.point(land ? $('top').getBoundingClientRect().right + 10 : 10, land ? 10 : $('top').offsetHeight + 10),
+    autoPanPaddingTopLeft: L.point(land ? $('top').getBoundingClientRect().right + 10 : 10, land ? 10 : $('top').getBoundingClientRect().bottom + 10),
     autoPanPaddingBottomRight: L.point(10, sheetH + 10),
   };
 }
@@ -1300,9 +1306,10 @@ function renderRoutes() {
       S.active = r;
       renderRoutes();
       updateButtons();
-      // 點選路線 = 直接開始導航（還沒定位到時只選路線，等定位好再按「開始導航」）
+      // 點選路線 = 直接開始導航；還沒定位到時先記著，定位好自動開始
       if (!$('navBtn').disabled) return startNav(false);
-      toast('還在定位中，定位好後按「開始導航」', 4000);
+      S.pendingNav = true;
+      toast('還在定位中，定位好會自動開始導航', 4000);
       refreshWeather();
     };
     list.appendChild(div);
@@ -1589,8 +1596,8 @@ function followMe(latlng, zoom, animate) {
   // 看得到的地圖範圍：直立時是上方資訊列和下方面板之間；橫放時是左側欄右邊
   const land = document.body.classList.contains('land');
   const left = land ? $('top').getBoundingClientRect().right : 0;
-  const top = land ? 0 : $('top').offsetHeight;
-  const bottom = land || $('sheet').hidden || getComputedStyle($('sheet')).display === 'none' ? 0 : $('sheet').offsetHeight;
+  const top = land ? 0 : $('top').getBoundingClientRect().bottom;
+  const bottom = land || $('sheet').hidden || getComputedStyle($('sheet')).display === 'none' ? 0 : $('sheet').getBoundingClientRect().height;
   const visibleMid = (top + (size.y - bottom)) / 2;
   const visibleCx = (left + size.x) / 2;
   if (zoom !== map.getZoom()) map.setView(latlng, zoom, { animate: false });
@@ -2129,6 +2136,10 @@ function openBasemap() {
 }
 $('mapBtn').onclick = openBasemap;
 $('mapClose').onclick = () => ($('mapPick').hidden = true);
+// ⚙️ 路線與導航設定
+$('setBtn').onclick = () => ($('setPanel').hidden = false);
+$('setClose').onclick = () => ($('setPanel').hidden = true);
+$('setPanel').addEventListener('click', (e) => e.target === $('setPanel') && ($('setPanel').hidden = true));
 $('mapPick').addEventListener('click', (e) => e.target === $('mapPick') && ($('mapPick').hidden = true));
 applyBasemap();
 setInterval(applyBasemap, 60000);
@@ -2188,12 +2199,20 @@ $('installClose').onclick = () => {
   localStorage.setItem('f14-install-tip', '1');
 };
 // 警告與隧道面板放在上方資訊列的正下方（資訊列高度會隨天氣文字變動）
-new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `${$('top').offsetHeight}px`)).observe($('top'));
+// --top-h：上方資訊列在螢幕上的實際高度（已含等比例縮放）
+const setTopH = () => document.documentElement.style.setProperty('--top-h', `${Math.round($('top').getBoundingClientRect().bottom)}px`);
+new ResizeObserver(() => requestAnimationFrame(setTopH)).observe($('top'));
 
 // 手機轉向（直↔橫）：等版面排好後重新量地圖尺寸、捲回頂端；導航中把飛機放回畫面中央並恢復跟隨
-/** 橫放（寬 > 高）：資訊放左側欄 */
+/**
+ * 螢幕尺寸：--ui = 短邊 ÷ 414，整個介面等比例縮放（iPhone 11 Pro Max = 1，iPhone SE 約 0.77，平板最多 1.3）；
+ * 橫放（寬 > 高）時資訊改放左側欄
+ */
 function setLand() {
+  const ui = Math.min(1.3, Math.max(0.72, Math.min(innerWidth, innerHeight) / 414));
+  document.documentElement.style.setProperty('--ui', ui.toFixed(4));
   document.body.classList.toggle('land', innerWidth > innerHeight);
+  requestAnimationFrame(setTopH);
 }
 /** 直立矮螢幕：左側按鈕會壓到下方面板 → 改橫排；還是放不下就在規劃畫面收起來 */
 function fitSideButtons() {
@@ -2228,7 +2247,7 @@ function afterRotate() {
   setLand();
   fitSideButtons();
   window.scrollTo(0, 0);
-  document.documentElement.style.setProperty('--top-h', `${$('top').offsetHeight}px`);
+  setTopH();
   map.invalidateSize({ pan: false });
   if (!S.nav) return;
   S.nav.follow = true;

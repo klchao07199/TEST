@@ -898,3 +898,12 @@ test('_worker.js 與 server.js 的 addrQuery 和前端相同', async () => {
     assert.equal(fn('臺中市', null, '崇德路三段'), addrQuery('臺中市', null, '崇德路三段'));
   }
 });
+
+test('縣市簡寫：彰化旭光路190號', async () => {
+  const { parseTwAddress } = await import('../public/js/core/address.js');
+  assert.deepEqual(parseTwAddress('彰化旭光路190號'), { county: '彰化縣', road: '旭光路', no: '190' });
+  assert.deepEqual(parseTwAddress('台中公益路二段51號'), { county: '臺中市', road: '公益路二段', no: '51' });
+  assert.equal(parseTwAddress('彰化市旭光路190號').dist, '彰化市');
+  assert.equal(parseTwAddress('彰化縣彰化市旭光路190號').county, '彰化縣');
+  assert.equal(parseTwAddress('旭光路190號').road, '旭光路');
+});

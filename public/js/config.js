@@ -1,9 +1,10 @@
 // 可調整設定。外部服務端點可改成自架伺服器。
 // 這一版的版本號：必須跟 sw.js 的 VERSION 一樣（測試會檢查）
-export const APP_VERSION = 'f14-v77';
+export const APP_VERSION = 'f14-v78';
 
 export const CONFIG = {
   osrmUrl: 'https://router.project-osrm.org', // 路徑規劃（OSRM）
+  osrmBackupUrl: 'https://routing.openstreetmap.de/routed-car', // 路徑規劃備援（FOSSGIS，免費、OSRM 同格式）
   nominatimUrl: 'https://nominatim.openstreetmap.org', // 地址搜尋（門牌）
   photonUrl: 'https://photon.komoot.io/api/', // 地標、店名搜尋（免金鑰）
   overpassUrl: 'https://overpass-api.de/api/interpreter', // 隧道（OSM）

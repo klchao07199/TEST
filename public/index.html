@@ -93,19 +93,10 @@
   <section id="sheet">
     <div id="planView">
       <div id="viaBar" hidden></div>
-      <div id="routeList" class="muted">設定目的地後按「規劃路線」，再點一下想走的路線就直接開始導航。設好目的地後點地圖，可加「經過點」指定要走的國道或替代道路。</div>
-      <details id="optBox">
-        <summary>⚙️ 路線與導航設定</summary>
-        <label class="hovopt"><input type="checkbox" id="alleyOk" /> 🏘️ 可以走巷弄（巷弄比較快就走巷弄）</label>
-        <label class="hovopt"><input type="checkbox" id="hwPref" /> 🛣️ 國道／快速道路優先（不比最快慢太多時）</label>
-        <label class="hovopt"><input type="checkbox" id="hov3" /> 車上 3 人以上（含駕駛，可走高乘載管制路段）</label>
-        <label class="hovopt">✈️ 導航游標 <select id="cursorKind"><option value="saab">三角翼戰鬥機</option><option value="f14">F-14（機翼隨車速收放）</option></select></label>
-        <label class="hovopt"><input type="checkbox" id="musicResume" /> 🎵 播報時暫停音樂，說完自動恢復</label>
-      </details>
-      <div id="appVer" class="muted"></div>
+      <div id="routeList" class="muted"></div>
       <div class="actions">
         <button id="planBtn" class="btn primary" disabled>規劃路線</button>
-        <button id="navBtn" class="btn go" disabled>開始導航</button>
+        <button id="navBtn" class="btn go" disabled hidden>開始導航</button>
         <button id="simBtn" class="btn" disabled>模擬行駛</button>
         <select id="simSpeed" title="模擬倍速">
           <option value="4">×4</option>
@@ -132,6 +123,20 @@
     <button id="fuelBtn" class="btn" title="加油站">⛽</button>
     <button id="parkBtn" class="btn" title="停車場">🅿️</button>
     <button id="mapBtn" class="btn" title="切換地圖">🗺️</button>
+    <button id="setBtn" class="btn" title="路線與導航設定">⚙️</button>
+  </div>
+  <!-- 設定（左側 ⚙️ 按鈕打開）：巷弄、國道優先、3 人以上、導航游標、音樂 -->
+  <div id="setPanel" hidden>
+    <div class="sp-box">
+      <div class="sp-title">路線與導航設定</div>
+      <label class="hovopt"><input type="checkbox" id="alleyOk" /> 🏘️ 可以走巷弄（巷弄比較快就走巷弄）</label>
+      <label class="hovopt"><input type="checkbox" id="hwPref" /> 🛣️ 國道／快速道路優先（不比最快慢太多時）</label>
+      <label class="hovopt"><input type="checkbox" id="hov3" /> 車上 3 人以上（含駕駛，可走高乘載管制路段）</label>
+      <label class="hovopt">✈️ 導航游標 <select id="cursorKind"><option value="saab">三角翼戰鬥機</option><option value="f14">F-14（機翼隨車速收放）</option></select></label>
+      <label class="hovopt"><input type="checkbox" id="musicResume" /> 🎵 播報時暫停音樂，說完自動恢復</label>
+      <div id="appVer" class="muted"></div>
+      <button id="setClose" class="btn">關閉</button>
+    </div>
   </div>
   <div id="mapPick" hidden>
     <div class="sp-box">

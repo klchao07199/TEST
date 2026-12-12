@@ -127,3 +127,12 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
 - 導航大字 `clamp(22px, calc((var(--pw) - 178px) / 6.2), 44px)`：414 寬時 = 38px（使用者確認過的大小，不要改）。橫放側欄裡改兩排。
 - 直立矮螢幕：`fitSideButtons()` 讓左側按鈕改橫排（`side-row`），仍放不下就在規劃畫面收起（`side-none`），導航中一定顯示。用 rAF 排程，避免 ResizeObserver loop 警告；錯誤條忽略這則訊息。
 - v77：地圖小視窗（點地圖的「經過這裡／設為目的地」、目的地圖釘）一律用 `popupPad()`：自動移開上方欄位、下方面板、橫放側欄；打開時 `body.popup-open` 暫時隱藏左側按鈕。測法 `pop.cjs`（elementFromPoint 檢查按鈕點不點得到）。
+
+## 十四、v78：精簡畫面、等比例縮放、路線備援
+
+- 下方面板只留「規劃路線」「模擬行駛＋倍速」（使用者要求）。點路線即開始導航；還沒定位時 `S.pendingNav`，第一次定位後自動開始。`#navBtn` 隱藏但保留（程式用它判斷能不能導航）。設定移到左側 ⚙️（`#setPanel`），版本號也在裡面。
+- 等比例縮放：`--ui = 螢幕短邊 ÷ 414`（0.72～1.3），所有浮動面板 `transform: scale(var(--ui))`，寬度用 `calc(100% / var(--ui))`。設計一律以 414 寬（使用者的 iPhone 11 Pro Max，--ui=1）為準，不要再加 `@media (max-width…)` 個別調字。JS 量面板一律用 `getBoundingClientRect()`（offsetHeight 不含縮放）。`--top-h` = 上方列在螢幕上的實際底緣。
+- 橫放：左側欄設計寬 400px（× --ui）。
+- 路線備援：`fetchRoutes` 先問 router.project-osrm.org，5 秒沒回應或失敗就同時問 routing.openstreetmap.de/routed-car（FOSSGIS，免費、CORS 開放），先成功的用。
+- 地址：縣市簡寫（`expandShortCounty`：彰化→彰化縣…；新竹、嘉義不猜）；沒寫縣市不能送 `city=undefined`；有服務回應但查不到時顯示「找不到」，全部連線失敗才顯示「連不上」。
+- 測法：`matrix.cjs`（13 尺寸）、`func.cjs`（面板、設定、彰化地址各寫法、點路線導航、模擬、OSRM 壞掉／卡住）。

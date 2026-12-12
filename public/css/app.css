@@ -146,7 +146,6 @@ input { -webkit-user-select: text; user-select: text; }
 .pick-actions .btn { flex: 1; padding: 12px; font-size: 16px; }
 body.picking #sheet, body.picking #weather, body.picking #chips, body.picking #results { display: none !important; }
 #pickBtn { white-space: nowrap; }
-@media (max-width: 360px) { #pickBtn .lbl { display: none; } }
 
 .hovopt { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cbd5e1; margin: 6px 0 2px; }
 .hovopt { justify-content: flex-start; }
@@ -177,11 +176,11 @@ body.picking #compass { display: none; }
 /* 天氣字型加大後：每項一行、太長就換行，兩欄平均分配寬度 */
 .wx { min-width: 0; overflow-wrap: anywhere; }
 .wx .wxi { display: block; white-space: normal; margin-right: 0; }
-@media (max-width: 360px) { .wx { font-size: 17px; padding: 6px 8px; } .wx b { font-size: 19px; } .wx .arr { font-size: 17px; } }
 
 /* 大螢幕 iPhone（11 Pro Max、XS Max、Plus、Pro Max 系列，寬 ≥ 414 px）：
    開車時要看的字與按鈕放大，善用多出來的空間 */
-@media (min-width: 410px) {
+/* 統一的設計（以 414 寬的 iPhone 11 Pro Max 為準），其他螢幕整體等比例縮放（見檔尾） */
+@media all {
   #nextTurn { font-size: 24px; gap: 10px; }
   #nextDist { font-size: 28px; }
   #navStats { margin-top: 10px; }
@@ -331,47 +330,58 @@ body.map-dark .leaflet-container { background: #1b1f27; }
 #navWx b { font-size: 22px; }
 #navWx .rain b { color: #60a5fa; }
 
-/* ================= 各種螢幕尺寸（iPhone、Android、平板；直立／橫放） ================= */
-/* --pw：上方資訊區的寬度。直立是整個螢幕寬；橫放時資訊改放左側欄，就是左側欄寬 */
-:root { --pw: 100vw; }
-/* 導航大字依寬度縮放：iPhone 11 Pro Max（414）是 38px，窄的手機自動縮小才放得下，平板／橫放最大 44px */
-#navMini .mi b { font-size: clamp(22px, calc((var(--pw) - 178px) / 6.2), 44px); }
-#navMini .mi b .unit { font-size: .52em; }
-#navMini .mi small { font-size: clamp(11px, calc(var(--pw) / 29), 15px); }
-@media (max-width: 380px) { #navMini { gap: 4px; } #navMini .btn { padding: 10px 7px; font-size: 16px; } }
-#navWx { font-size: clamp(12px, calc(var(--pw) / 24), 18px); gap: 4px; padding: 5px 8px; }
-#navWx b { font-size: 1.22em; }
-#navWx .lbl { font-size: .72em; }
 
-/* 橫放：搜尋、天氣、路線、導航資訊放左側欄，地圖在右邊（飛機置中在右邊的地圖區） */
-body.land { --pw: min(420px, 46vw); }
-body.land #top { right: auto; width: var(--pw); box-sizing: border-box; max-height: 58vh; overflow-y: auto; border-right: 1px solid var(--line);
-  padding-left: calc(10px + env(safe-area-inset-left)); }
-body.land.navmax #top { max-height: 100vh; border-bottom: 0; bottom: auto; }
-body.land #sheet { right: auto; width: var(--pw); box-sizing: border-box; top: var(--top-h, 200px); max-height: none; border-right: 1px solid var(--line); border-top: 1px solid var(--line);
-  padding-left: calc(10px + env(safe-area-inset-left)); }
-body.land #compass { left: calc(var(--pw) + 10px); top: calc(8px + env(safe-area-inset-top)); }
-body.land #poiBtns { left: calc(var(--pw) + 8px); top: calc(72px + env(safe-area-inset-top)); }
-body.land #toast { left: calc(var(--pw) + (100vw - var(--pw)) / 2); top: calc(8px + env(safe-area-inset-top)); max-width: calc(100vw - var(--pw) - 90px); }
-body.land #alert { left: calc(var(--pw) + 64px); top: calc(8px + env(safe-area-inset-top)); }
-body.land #tunnel { top: calc(8px + env(safe-area-inset-top)); }
-body.land #camBadge { left: calc(var(--pw) + 10px); }
-body.land #recenterBtn { bottom: calc(14px + env(safe-area-inset-bottom)); }
-
-/* 直立但螢幕很矮（iPhone SE、小 Android）：左側按鈕放不下時改成橫排；還是放不下就在規劃畫面先收起來（導航時一定顯示） */
-body.side-row #poiBtns { flex-direction: row; top: calc(var(--top-h, 170px) + 8px); left: 62px; }
-body.side-row #poiBtns .btn { width: 42px; height: 42px; font-size: 22px; }
-body.side-none:not(.navmax) #poiBtns, body.side-none:not(.navmax) #compass { display: none; }
 /* 「儲存這個地址」窄的時候可以換行 */
 #destSave { white-space: normal; line-height: 1.25; }
-/* 橫放左側欄至少 300px，搜尋列才放得下；導航資訊在側欄裡改成兩排（上排大字、下排按鈕） */
-body.land { --pw: clamp(330px, 46vw, 420px); }
+/* 地圖小視窗打開時先收起左側按鈕，免得擋住「經過這裡／設為目的地」 */
+body.popup-open #poiBtns, body.popup-open #compass { visibility: hidden; }
+/* 設定面板（⚙️） */
+#setPanel { position: fixed; z-index: 1250; inset: 0; background: rgba(2, 6, 23, .6); display: flex; align-items: flex-end; justify-content: center; }
+#setPanel[hidden] { display: none; }
+#setPanel .sp-box { width: 100%; max-width: 560px; background: #0f172a; border: 1px solid var(--line); border-radius: 16px 16px 0 0; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); max-height: 80vh; overflow-y: auto; }
+#setPanel .hovopt { margin: 12px 0; }
+#setClose { display: block; width: 100%; margin-top: 10px; }
+#routeList:empty { display: none; }
+
+/* ================= 各種螢幕尺寸：整體等比例縮放 =================
+   --ui = 螢幕短邊 ÷ 414（iPhone 11 Pro Max = 1；iPhone SE 0.77；Android 360 寬 0.87；平板最多 1.3）
+   每個浮在地圖上的面板都用 transform: scale 縮放，字體、按鈕、間距一起等比例變，版面跟 414 寬的手機一模一樣 */
+:root { --ui: 1; }
+#top { right: auto; width: calc(100% / var(--ui)); transform: scale(var(--ui)); transform-origin: 0 0; box-sizing: border-box; }
+#sheet { right: auto; width: calc(100% / var(--ui)); max-height: calc(38vh / var(--ui)); transform: scale(var(--ui)); transform-origin: 0 100%; box-sizing: border-box; }
+#compass, #poiBtns { transform: scale(var(--ui)); transform-origin: 0 0; }
+#alert { right: auto; width: calc((100% - 20px) / var(--ui)); transform: scale(var(--ui)); transform-origin: 0 0; box-sizing: border-box; }
+#tunnel { transform: scale(var(--ui)); transform-origin: 100% 0; }
+#camBadge { transform: scale(var(--ui)); transform-origin: 0 100%; }
+#recenterBtn { transform: scale(var(--ui)); transform-origin: 100% 100%; }
+#toast { transform: translateX(-50%) scale(var(--ui)); transform-origin: 50% 0; }
+#pickBar, #installTip, #errBar { right: auto; width: calc((100% - 20px) / var(--ui)); transform: scale(var(--ui)); transform-origin: 0 100%; box-sizing: border-box; }
+#mapPick .sp-box, #poiPanel .sp-box, #setPanel .sp-box, #stopPick .sp-box { width: calc(100% / var(--ui)); flex: none; transform: scale(var(--ui)); }
+#mapPick .sp-box, #poiPanel .sp-box, #setPanel .sp-box { transform-origin: 50% 100%; max-height: calc(70vh / var(--ui)); }
+#stopPick .sp-box { transform-origin: 50% 0; }
+#navMini .mi b .unit { font-size: 20px; margin-left: 3px; font-weight: 600; }
+
+/* 橫放：搜尋、天氣、路線、導航資訊放左側欄（設計寬 400，跟著 --ui 縮放），地圖在右邊 */
+body.land #top { width: 400px; max-height: calc(58vh / var(--ui)); overflow-y: auto; border-right: 1px solid var(--line); padding-left: calc(10px + env(safe-area-inset-left)); }
+body.land.navmax #top { max-height: calc(100vh / var(--ui)); border-bottom: 0; }
+body.land #sheet { width: 400px; top: var(--top-h, 200px); bottom: auto; height: calc((100vh - var(--top-h, 200px)) / var(--ui)); max-height: none; transform-origin: 0 0;
+  border-right: 1px solid var(--line); border-top: 1px solid var(--line); padding-left: calc(10px + env(safe-area-inset-left)); }
+body.land #compass { left: calc(400px * var(--ui) + 10px); top: calc(8px + env(safe-area-inset-top)); }
+body.land #poiBtns { left: calc(400px * var(--ui) + 8px); top: calc(8px + 66px * var(--ui) + env(safe-area-inset-top)); }
+body.land #toast { left: calc(400px * var(--ui) + (100vw - 400px * var(--ui)) / 2); top: calc(8px + env(safe-area-inset-top)); }
+body.land #alert { left: calc(400px * var(--ui) + 64px * var(--ui)); width: calc((100vw - 400px * var(--ui) - 74px * var(--ui)) / var(--ui)); top: calc(8px + env(safe-area-inset-top)); }
+body.land #tunnel { top: calc(8px + env(safe-area-inset-top)); }
+body.land #camBadge { left: calc(400px * var(--ui) + 10px); }
+body.land #recenterBtn { bottom: calc(14px + env(safe-area-inset-bottom)); }
 body.land #navMini { flex-wrap: wrap; }
 body.land #navMini .mi { flex: 1 1 40%; }
 body.land #navMini .btn { flex: 1 1 0; }
-body.land #navMini .mi b { font-size: clamp(22px, calc((var(--pw) / 2 - 18px) / 3.5), 44px); }
-body.land #navWx { font-size: clamp(11px, calc(var(--pw) / 26), 18px); }
-/* 橫放的左側欄比較窄：「選點」只留圖示，輸入框才有空間 */
-@media (max-width: 900px) { body.land #pickBtn .lbl { display: none; } }
-/* 地圖小視窗打開時先收起左側按鈕，免得擋住「經過這裡／設為目的地」 */
-body.popup-open #poiBtns, body.popup-open #compass { visibility: hidden; }
+body.land #navMini .mi b { font-size: 44px; }
+
+/* 直立但螢幕很矮：左側按鈕放不下時改成橫排；還是放不下就在規劃畫面先收起來（導航時一定顯示） */
+body.side-row #poiBtns { flex-direction: row; top: calc(var(--top-h, 170px) + 8px); left: calc(10px + 52px * var(--ui)); }
+body.side-none:not(.navmax) #poiBtns, body.side-none:not(.navmax) #compass { display: none; }
+/* 左側按鈕列放在指北針下面：間距也跟著縮放（平板放大時才不會壓到「車頭朝上」） */
+#poiBtns { top: calc(var(--top-h, 170px) + 8px + 64px * var(--ui)); }
+body.side-row #poiBtns { top: calc(var(--top-h, 170px) + 8px); }
+body.land #poiBtns { top: calc(8px + 66px * var(--ui) + env(safe-area-inset-top)); }

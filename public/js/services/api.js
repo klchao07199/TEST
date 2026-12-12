@@ -64,12 +64,35 @@ export async function fetchRoutes(points, { alternatives = 3, bearings = null } 
   const alt = points.length === 2 ? alternatives : false;
   // bearings：指定經過點的行車方向（國道經過點用，才不會對到高架橋下的平面道路或對向車道）
   const brg = bearings?.some(Number.isFinite) ? `&bearings=${bearings.map((b) => (Number.isFinite(b) ? `${Math.round((b + 360) % 360)},45` : '')).join(';')}` : '';
-  const url =
-    `${CONFIG.osrmUrl}/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true` +
+  const path =
+    `/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true` +
     `&annotations=duration,distance&alternatives=${alt}${brg}`;
-  const j = await getJSON(url, { timeout: 20000 });
-  if (j.code !== 'Ok') throw new Error(`路徑規劃失敗：${j.message || j.code}`);
-  return j.routes;
+  const ask = async (base, timeout) => {
+    const j = await getJSON(base + path, { timeout });
+    if (j.code !== 'Ok') throw Object.assign(new Error(`路徑規劃失敗：${j.message || j.code}`), { final: j.code === 'NoRoute' });
+    return j.routes;
+  };
+  // 先問 OSRM 公開伺服器；5 秒沒回應（或失敗）就同時問備援的 FOSSGIS 伺服器（同樣免費、同樣格式），誰先成功用誰
+  return new Promise((resolve, reject) => {
+    let done = false;
+    let fails = 0;
+    let backupStarted = false;
+    let firstErr = null;
+    const ok = (r) => !done && ((done = true), resolve(r));
+    const bad = (e) => {
+      if (done) return;
+      firstErr ??= e;
+      if (++fails >= 2) return reject(firstErr);
+      startBackup();
+    };
+    const startBackup = () => {
+      if (backupStarted || done) return;
+      backupStarted = true;
+      ask(CONFIG.osrmBackupUrl, 20000).then(ok, bad);
+    };
+    ask(CONFIG.osrmUrl, 20000).then(ok, (e) => (e.final ? (fails++, firstErr = e, startBackup()) : bad(e)));
+    setTimeout(startBackup, 5000);
+  });
 }
 
 // ---------- 地點搜尋 ----------
@@ -84,7 +107,14 @@ async function geoJSON(src, base, params, opt = {}) {
   const p = new URLSearchParams(qs);
   p.set('src', src);
   const viaProxy = () => getJSON(`api/geo?${p}`, { ...opt, timeout: 12000 });
-  if (Date.now() < directBadUntil) return viaProxy();
+  // 直連剛失敗過：先走備援；備援也失敗再試一次直連（兩條路互相補位，不會一條壞了就報錯）
+  if (Date.now() < directBadUntil)
+    return viaProxy().catch(() =>
+      getJSON(`${base}?${qs}`, { ...opt, timeout: 8000 }).then((j) => {
+        directBadUntil = 0;
+        return j;
+      }),
+    );
   // 先直連；2.5 秒沒回應就同時走備援，誰先成功用誰（不會再等 15 秒逾時才換）
   return new Promise((resolve, reject) => {
     let done = false;
@@ -93,7 +123,10 @@ async function geoJSON(src, base, params, opt = {}) {
     const ok = (j) => !done && ((done = true), resolve(j));
     const bad = (e) => {
       if (done) return;
-      if (++fails >= (proxyStarted ? 2 : 1) && proxyStarted) return reject(e);
+      if (++fails >= 2 && proxyStarted) {
+        // 兩條都失敗：1 秒後走備援再試最後一次
+        return setTimeout(() => viaProxy().then(ok, reject), 1000);
+      }
       if (!proxyStarted) startProxy();
     };
     const startProxy = () => {
@@ -114,7 +147,9 @@ async function nominatim(params) {
   const wait = lastNomi + NOMI_GAP_MS - Date.now();
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   lastNomi = Date.now();
-  const u = new URLSearchParams({ format: 'jsonv2', limit: '6', 'accept-language': 'zh-TW', countrycodes: 'tw', addressdetails: '1', ...params });
+  // 沒寫縣市時 city 是 undefined：不能送出「city=undefined」（會一筆都找不到）
+  const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v != null && v !== ''));
+  const u = new URLSearchParams({ format: 'jsonv2', limit: '6', 'accept-language': 'zh-TW', countrycodes: 'tw', addressdetails: '1', ...clean });
   return geoJSON('nominatim', `${CONFIG.nominatimUrl}/search`, u);
 }
 const fromNomi = (r, extra = {}) => ({ ...labelFromNominatim(r), lon: Number(r.lon), lat: Number(r.lat), ...extra });
@@ -138,7 +173,7 @@ async function houseNumbers(county, dist, street) {
   return Promise.race([Promise.any([direct(), later]), cap]);
 }
 
-async function geocodeAddress(a) {
+async function geocodeAddress(a, near) {
   const city = a.county || a.dist; // OpenStreetMap 的「城市」是縣市；沒寫縣市就用區
   const road = a.lane ? `${a.road}${a.lane}巷` : a.road;
   const street = `${road}${a.alley ? `${a.alley}弄` : ''}`;
@@ -153,7 +188,12 @@ async function geocodeAddress(a) {
     const hit = j
       .filter((r) => sameRoad(r) && inDistrict(r, a.dist) && houseNo(r.address?.house_number)?.n === want.n)
       .sort((x, y) => (houseNo(x.address.house_number).sub ? 1 : 0) - (houseNo(y.address.house_number).sub ? 1 : 0));
-    if (hit.length) return hit.map((r) => fromNomi(r));
+    if (hit.length) {
+      // 沒寫縣市：全台同名路同門牌可能好幾個，離你最近的排第一
+      const d = (r) => (near ? (Number(r.lon) - near[0]) ** 2 + (Number(r.lat) - near[1]) ** 2 : 0);
+      if (!city) hit.sort((x, y) => d(x) - d(y));
+      return hit.map((r) => fromNomi(r));
+    }
     // 地圖資料沒有這個門牌：用同一鄉鎮區、同一條路已登錄的門牌推算位置
     if (nums) {
       try {
@@ -215,16 +255,19 @@ export async function geocode(q, near) {
   const nq = normalizeQuery(q);
   const addr = parseTwAddress(nq);
   const errors = [];
+  let answered = 0; // 有回應（就算是空的）的查詢次數
   const tryIt = async (fn) => {
     try {
-      return await fn();
+      const r = await fn();
+      answered++;
+      return r;
     } catch (e) {
       errors.push(e);
       return [];
     }
   };
   let res = [];
-  if (addr) res = await tryIt(() => geocodeAddress(addr));
+  if (addr) res = await tryIt(() => geocodeAddress(addr, near));
   if (!res.length || res.every((r) => r.approx && !r.inferred)) res = res.concat(await tryIt(() => geocodePlace(nq, near)));
   if (!res.length) {
     res = await tryIt(async () => {
@@ -233,7 +276,7 @@ export async function geocode(q, near) {
       return (await nominatim(p)).map((r) => fromNomi(r));
     });
   }
-  if (!res.length && errors.length) throw errors[0]; // 全部連線失敗才報錯；單純查不到回傳空陣列
+  if (!res.length && errors.length && !answered) throw errors[0]; // 全部連線失敗才報錯；有服務回應但查不到 → 回傳空陣列（顯示「找不到」）
   return dedupe(res);
 }
 

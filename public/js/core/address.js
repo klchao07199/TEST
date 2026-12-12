@@ -28,8 +28,16 @@ const RE = new RegExp(
  * 拆台灣地址。不是地址（例如「中友百貨」）回傳 null。
  * @returns {{county?:string, dist?:string, road:string, lane?:string, alley?:string, no?:string}|null}
  */
+// 縣市簡寫：「彰化旭光路190號」「台中公益路」→ 補上縣／市（新竹、嘉義分縣和市，不猜）
+const SHORT_COUNTY = { 臺北: '臺北市', 新北: '新北市', 桃園: '桃園市', 臺中: '臺中市', 臺南: '臺南市', 高雄: '高雄市', 基隆: '基隆市',
+  苗栗: '苗栗縣', 彰化: '彰化縣', 南投: '南投縣', 雲林: '雲林縣', 屏東: '屏東縣', 宜蘭: '宜蘭縣', 花蓮: '花蓮縣', 臺東: '臺東縣', 澎湖: '澎湖縣', 金門: '金門縣' };
+export function expandShortCounty(s) {
+  const m = s.match(/^(臺北|新北|桃園|臺中|臺南|高雄|基隆|苗栗|彰化|南投|雲林|屏東|宜蘭|花蓮|臺東|澎湖|金門)(?![市縣])/);
+  return m ? SHORT_COUNTY[m[1]] + s.slice(m[1].length) : s;
+}
+
 export function parseTwAddress(q) {
-  const s = toTai(normalizeQuery(q)).replace(/\s/g, '').replace(/^\d{3,6}(?=\D)/, ''); // 去郵遞區號
+  const s = expandShortCounty(toTai(normalizeQuery(q)).replace(/\s/g, '').replace(/^\d{3,6}(?=\D)/, '')); // 去郵遞區號
   const m = s.match(RE);
   if (!m) return null;
   const g = m.groups;
