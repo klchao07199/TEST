@@ -126,3 +126,4 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
 - `--pw`：上方資訊寬度。直立 = 100vw；橫放（`body.land`，寬 > 高）= `clamp(330px, 46vw, 420px)` 左側欄，地圖在右，`followMe` 用側欄右緣到螢幕右緣的中央。
 - 導航大字 `clamp(22px, calc((var(--pw) - 178px) / 6.2), 44px)`：414 寬時 = 38px（使用者確認過的大小，不要改）。橫放側欄裡改兩排。
 - 直立矮螢幕：`fitSideButtons()` 讓左側按鈕改橫排（`side-row`），仍放不下就在規劃畫面收起（`side-none`），導航中一定顯示。用 rAF 排程，避免 ResizeObserver loop 警告；錯誤條忽略這則訊息。
+- v77：地圖小視窗（點地圖的「經過這裡／設為目的地」、目的地圖釘）一律用 `popupPad()`：自動移開上方欄位、下方面板、橫放側欄；打開時 `body.popup-open` 暫時隱藏左側按鈕。測法 `pop.cjs`（elementFromPoint 檢查按鈕點不點得到）。

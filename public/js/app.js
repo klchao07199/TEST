@@ -503,10 +503,7 @@ function setDest(p, name) {
   // 小視窗打開時自動移動地圖，不要被上方欄位、下方路線面板擋住
   destMarker = L.marker(ll(p))
     .addTo(map)
-    .bindPopup(destPopup, {
-      autoPanPaddingTopLeft: L.point(10, $('top').offsetHeight + 10),
-      autoPanPaddingBottomRight: L.point(10, $('sheet').offsetHeight + 10),
-    });
+    .bindPopup(destPopup, popupPad());
   updateButtons();
   updateDestSave();
   refreshWeather();
@@ -931,6 +928,19 @@ $('origin').addEventListener('input', () => {
     updateButtons();
   }
 });
+map.on('popupopen', () => document.body.classList.add('popup-open'));
+map.on('popupclose', () => document.body.classList.remove('popup-open'));
+/** 地圖小視窗打開時自動移動地圖，不要被上方欄位、下方路線面板（橫放時是左側欄）擋住 */
+function popupPad() {
+  const land = document.body.classList.contains('land');
+  const sheet = $('sheet');
+  const sheetH = land || getComputedStyle(sheet).display === 'none' ? 0 : sheet.offsetHeight;
+  return {
+    autoPan: true,
+    autoPanPaddingTopLeft: L.point(land ? $('top').getBoundingClientRect().right + 10 : 10, land ? 10 : $('top').offsetHeight + 10),
+    autoPanPaddingBottomRight: L.point(10, sheetH + 10),
+  };
+}
 map.on('click', (e) => {
   if (S.nav || document.body.classList.contains('picking')) return;
   const p = [e.latlng.lng, e.latlng.lat];
@@ -945,7 +955,7 @@ map.on('click', (e) => {
   b2.textContent = '設為目的地';
   b2.className = 'alt';
   box.append(b1, b2);
-  const pop = L.popup().setLatLng(e.latlng).setContent(box).openOn(map);
+  const pop = L.popup(popupPad()).setLatLng(e.latlng).setContent(box).openOn(map);
   b1.onclick = () => {
     map.closePopup(pop);
     if (S.vias.length >= 3) S.vias.shift();

@@ -373,3 +373,5 @@ body.land #navMini .mi b { font-size: clamp(22px, calc((var(--pw) / 2 - 18px) / 
 body.land #navWx { font-size: clamp(11px, calc(var(--pw) / 26), 18px); }
 /* 橫放的左側欄比較窄：「選點」只留圖示，輸入框才有空間 */
 @media (max-width: 900px) { body.land #pickBtn .lbl { display: none; } }
+/* 地圖小視窗打開時先收起左側按鈕，免得擋住「經過這裡／設為目的地」 */
+body.popup-open #poiBtns, body.popup-open #compass { visibility: hidden; }
