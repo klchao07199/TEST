@@ -183,7 +183,7 @@
         clearTimeout(show.t);
         show.t = setTimeout(function () { b.hidden = true; }, 12000);
       }
-      window.addEventListener('error', function (e) { show(e.message || '未知錯誤'); });
+      window.addEventListener('error', function (e) { if (/ResizeObserver loop/.test(e.message || '')) return; show(e.message || '未知錯誤'); }); // ResizeObserver 這則是瀏覽器的無害提醒
       window.addEventListener('unhandledrejection', function (e) { show((e.reason && e.reason.message) || String(e.reason)); });
       // 自我修復：15 秒後 App 還沒啟動（多半是手機裡新舊程式檔混在一起），清掉程式快取重新下載一次
       setTimeout(function () {

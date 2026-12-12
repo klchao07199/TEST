@@ -119,3 +119,10 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
 - `orientationchange`／`screen.orientation change`／寬度改變的 `resize` → `afterRotate()` 在 0.1／0.4／1／2 秒各做一次：捲回頂端、重量地圖、導航中恢復跟隨並置中。
 - viewport 加 `maximum-scale=1`，CSS `text-size-adjust: 100%`（避免橫放自動放大）。
 - 測法 `rot2.cjs`：轉回直立後手動把 `map._size` 設成橫向尺寸模擬 iPhone，再看 GPS 更新後是否回到中央。
+
+## 十三、各種螢幕尺寸（v76）
+
+- 使用者要求 iPhone、Android、平板都要考慮。改版面後一定跑 `matrix.cjs`（13 種尺寸 × 直立／橫放／轉回直立：超出螢幕、文字被切、按鈕重疊、飛機置中、錯誤條），並逐張看截圖。
+- `--pw`：上方資訊寬度。直立 = 100vw；橫放（`body.land`，寬 > 高）= `clamp(330px, 46vw, 420px)` 左側欄，地圖在右，`followMe` 用側欄右緣到螢幕右緣的中央。
+- 導航大字 `clamp(22px, calc((var(--pw) - 178px) / 6.2), 44px)`：414 寬時 = 38px（使用者確認過的大小，不要改）。橫放側欄裡改兩排。
+- 直立矮螢幕：`fitSideButtons()` 讓左側按鈕改橫排（`side-row`），仍放不下就在規劃畫面收起（`side-none`），導航中一定顯示。用 rAF 排程，避免 ResizeObserver loop 警告；錯誤條忽略這則訊息。

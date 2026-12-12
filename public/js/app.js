@@ -1417,6 +1417,7 @@ async function startNav(sim) {
   updateDestSave();
   // 導航畫面：地圖最大化，只留預計抵達時間與剩餘距離（加上語音、結束兩個小按鈕）
   document.body.classList.add('navmax');
+  fitSideButtons();
   $('navMini').hidden = false;
   drawNavWx();
   $('miniEta').textContent = '—';
@@ -1474,6 +1475,7 @@ function stopNav({ keepSpeech = false } = {}) {
   $('camBadge').hidden = true;
   $('top').querySelectorAll('.row').forEach((el) => (el.hidden = false));
   document.body.classList.remove('navmax');
+  setTimeout(fitSideButtons, 50);
   $('navMini').hidden = true;
   $('navWx').hidden = true;
   if (updatePending) setTimeout(checkUpdate, 3000); // 導航中有新版：結束後更新
@@ -1574,13 +1576,17 @@ function followMe(latlng, zoom, animate) {
   const cached = map.getSize();
   if (box.clientWidth && (box.clientWidth !== cached.x || box.clientHeight !== cached.y)) map.invalidateSize({ pan: false });
   const size = map.getSize();
-  const top = $('top').offsetHeight;
-  const bottom = $('sheet').hidden ? 0 : $('sheet').offsetHeight;
+  // 看得到的地圖範圍：直立時是上方資訊列和下方面板之間；橫放時是左側欄右邊
+  const land = document.body.classList.contains('land');
+  const left = land ? $('top').getBoundingClientRect().right : 0;
+  const top = land ? 0 : $('top').offsetHeight;
+  const bottom = land || $('sheet').hidden || getComputedStyle($('sheet')).display === 'none' ? 0 : $('sheet').offsetHeight;
   const visibleMid = (top + (size.y - bottom)) / 2;
+  const visibleCx = (left + size.x) / 2;
   if (zoom !== map.getZoom()) map.setView(latlng, zoom, { animate: false });
   // 用螢幕座標算還要移多少（地圖旋轉時也正確）
   const at = map.latLngToContainerPoint(latlng);
-  const delta = at.subtract(L.point(size.x / 2, visibleMid));
+  const delta = at.subtract(L.point(visibleCx, visibleMid));
   if (Math.abs(delta.x) + Math.abs(delta.y) > 1) map.panBy(delta, { animate: !!animate });
 }
 
@@ -2175,7 +2181,42 @@ $('installClose').onclick = () => {
 new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `${$('top').offsetHeight}px`)).observe($('top'));
 
 // 手機轉向（直↔橫）：等版面排好後重新量地圖尺寸、捲回頂端；導航中把飛機放回畫面中央並恢復跟隨
+/** 橫放（寬 > 高）：資訊放左側欄 */
+function setLand() {
+  document.body.classList.toggle('land', innerWidth > innerHeight);
+}
+/** 直立矮螢幕：左側按鈕會壓到下方面板 → 改橫排；還是放不下就在規劃畫面收起來 */
+function fitSideButtons() {
+  const b = document.body;
+  b.classList.remove('side-row', 'side-none');
+  if (S.nav || b.classList.contains('land') || b.classList.contains('navmax')) return;
+  const sheet = $('sheet');
+  if (!sheet || getComputedStyle(sheet).display === 'none') return;
+  const limit = sheet.getBoundingClientRect().top - 6;
+  const low = () => Math.max($('poiBtns').getBoundingClientRect().bottom, $('compass').getBoundingClientRect().bottom);
+  if (low() <= limit) return;
+  b.classList.add('side-row');
+  if (low() <= limit) return;
+  b.classList.remove('side-row');
+  b.classList.add('side-none');
+}
+// 放到下一個畫面更新再調整（直接在 ResizeObserver 裡改版面會觸發瀏覽器的 loop 警告）
+let fitQueued = false;
+const queueFit = () => {
+  if (fitQueued) return;
+  fitQueued = true;
+  requestAnimationFrame(() => {
+    fitQueued = false;
+    fitSideButtons();
+  });
+};
+new ResizeObserver(queueFit).observe($('sheet'));
+new ResizeObserver(queueFit).observe($('top'));
+setLand();
+
 function afterRotate() {
+  setLand();
+  fitSideButtons();
   window.scrollTo(0, 0);
   document.documentElement.style.setProperty('--top-h', `${$('top').offsetHeight}px`);
   map.invalidateSize({ pan: false });
@@ -2193,11 +2234,13 @@ window.addEventListener('orientationchange', onRotate);
 screen.orientation?.addEventListener?.('change', onRotate);
 let lastW = innerWidth;
 window.addEventListener('resize', () => {
+  fitSideButtons();
   if (innerWidth === lastW) return; // 只有寬度變（轉向）才處理，鍵盤彈出不算
   lastW = innerWidth;
+  setLand();
   onRotate();
 });
 loadStatus();
 startGeolocation();
 updateButtons();
-window.__f14 = { S, map, drawRoutes, setJetSweep, drawNavWx }; // 除錯用
+window.__f14 = { S, map, drawRoutes, setJetSweep, drawNavWx, fitSideButtons }; // 除錯用
