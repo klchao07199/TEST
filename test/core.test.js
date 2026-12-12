@@ -852,3 +852,10 @@ test('地址：開頭的郵遞區號要去掉', async () => {
   assert.equal(normalizeQuery('101大樓'), '101大樓', '數字開頭的地標名稱不能被吃掉（只有 3 碼以上且後面接中文才算）');
   assert.equal(parseTwAddress(normalizeQuery('970花蓮縣花蓮市中山路100號')).no, '100');
 });
+
+test('地址：Google 地址含郵遞區號、村里、鄰也能拆對', async () => {
+  const { normalizeQuery, parseTwAddress } = await import('../public/js/core/address.js');
+  assert.deepEqual(parseTwAddress(normalizeQuery('970花蓮縣花蓮市主農里中正路110巷28號國光民宿')), { road: '中正路', county: '花蓮縣', dist: '花蓮市', lane: '110', no: '28' });
+  assert.equal(parseTwAddress('台中市西屯區福安里5鄰福科路100號').road, '福科路');
+  assert.equal(parseTwAddress('屏東縣里港鄉中山路1號').dist, '里港鄉', '「里港鄉」不是村里');
+});

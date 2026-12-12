@@ -1,7 +1,7 @@
 // F14 交通疏通導航 — 主程式
 /* global L */
 import { speedSegments, SPEED_COLORS, StopTracker } from './core/traffic.js';
-import { destFromSpeech } from './core/address.js';
+import { destFromSpeech, normalizeQuery } from './core/address.js';
 import { isHighwayStep, isSilentStep, turnThresholds, cameraDistances, overSpeedRule } from './core/voice.js';
 import { CONFIG, APP_VERSION } from './config.js';
 import { weatherSpeech, specialWeather } from './core/weather-codes.js';
@@ -639,7 +639,7 @@ async function importGoogleMaps(text) {
     if (!parsed) throw new Error('看不懂這個連結');
     // 只有一個地名、沒有座標（例如 ?q=台中市政府）：同名地點可能很多，列出搜尋結果讓你點，不自己猜
     if (parsed.points.length === 1 && !parsed.points[0].p) {
-      $('dest').value = parsed.points[0].name;
+      $('dest').value = normalizeQuery(parsed.points[0].name); // 去掉開頭郵遞區號
       toast('這個 Google 連結只有地名，請從清單點選正確的地點', 5000);
       search('dest', setDest);
       return true;
