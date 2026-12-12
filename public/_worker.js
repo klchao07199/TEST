@@ -43,9 +43,12 @@ const RAW = {
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
 // 主站會拒絕 Cloudflare 的連線（521）→ 依序試其他公開的 Overpass 站（都是免費、同一份 OpenStreetMap 資料）
 const OVERPASS_LIST = [OVERPASS, 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
-async function overpassFetch(query, ms) {
+/** 依序試各 Overpass 站，回傳 { j, host }；回應不是 JSON、帶錯誤訊息或（allowEmpty=false 時）是空的，就換下一站 */
+async function overpassFetch(query, ms, allowEmpty = true) {
   let last;
+  let empty = null;
   for (const u of OVERPASS_LIST) {
+    const host = new URL(u).host;
     try {
       const r = await fetch(u, {
         method: 'POST',
@@ -53,12 +56,19 @@ async function overpassFetch(query, ms) {
         headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'f14-navigation/1.0 (+https://f14-1vl.pages.dev)' },
         signal: AbortSignal.timeout(ms),
       });
-      if (r.ok) return r;
-      last = new Error(`Overpass ${r.status} ${new URL(u).host}`);
+      if (!r.ok) throw new Error(`Overpass ${r.status} ${host}`);
+      const j = JSON.parse(await r.text());
+      if (/error|runtime|timed? ?out/i.test(j.remark || '')) throw new Error(`Overpass ${host}: ${j.remark.slice(0, 80)}`);
+      if (!allowEmpty && !(j.elements || []).length) {
+        empty ??= { j, host };
+        continue;
+      }
+      return { j, host };
     } catch (e) {
       last = e;
     }
   }
+  if (empty) return empty;
   throw last;
 }
 
@@ -79,8 +89,8 @@ async function osm(url) {
   if (b.length !== 4 || !b.every(Number.isFinite)) return json({ error: 'bbox=minLon,minLat,maxLon,maxLat' }, 400);
   const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
   try {
-    const r = await overpassFetch(overpassQuery(b), 12000); // Overpass 很忙時會拖很久，手機那邊不要乾等
-    const text = await r.text();
+    const { j } = await overpassFetch(overpassQuery(b), 12000); // Overpass 很忙時會拖很久，手機那邊不要乾等
+    const text = JSON.stringify(j);
     return new Response(text, { headers });
   } catch (e) {
     return json({ error: String(e.message || e) }, 502);
@@ -139,10 +149,9 @@ async function addr(url) {
   const street = url.searchParams.get('street') || '';
   if (!ADDR_PART.test(county) || !ADDR_PART.test(street) || (dist && !ADDR_PART.test(dist))) return json({ error: 'county、street（中文、數字）' }, 400);
   try {
-    const r = await overpassFetch(addrQuery(county, dist || null, street), 8000);
-    const j = await r.json();
+    const { j, host } = await overpassFetch(addrQuery(county, dist || null, street), 8000, false);
     const pts = (j.elements || []).map((e) => ({ hn: e.tags?.['addr:housenumber'], lon: e.lon ?? e.center?.lon, lat: e.lat ?? e.center?.lat })).filter((p) => p.hn && p.lon);
-    return new Response(JSON.stringify({ pts }), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+    return new Response(JSON.stringify({ pts, src: host }), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   } catch (e) {
     return json({ error: String(e.message || e) }, 502);
   }
