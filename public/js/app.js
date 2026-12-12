@@ -71,6 +71,13 @@ function applyBasemap() {
   if (key === baseKey) return;
   const b = BASEMAPS[key];
   const next = L.tileLayer(b.url, { maxZoom: 20, maxNativeZoom: b.maxNativeZoom, attribution: b.attribution, className: b.className || '' });
+  // 手機網路不穩時圖磚偶爾載不到（地圖出現灰色方塊）→ 1.5 秒後自動重抓一次
+  next.on('tileerror', ({ tile }) => {
+    if (tile.dataset.retry) return;
+    tile.dataset.retry = '1';
+    const src = tile.src;
+    setTimeout(() => (tile.src = src + (src.includes('?') ? '&' : '?') + 'r=1'), 1500);
+  });
   next.addTo(map);
   if (baseLayer) {
     // 新圖載完才拿掉舊圖，切換時不會閃白
@@ -1271,10 +1278,17 @@ function renderRoutes() {
       S.active = r;
       renderRoutes();
       updateButtons();
+      // 點選路線 = 直接開始導航（還沒定位到時只選路線，等定位好再按「開始導航」）
+      if (!$('navBtn').disabled) return startNav(false);
+      toast('還在定位中，定位好後按「開始導航」', 4000);
       refreshWeather();
     };
     list.appendChild(div);
   });
+  const hint = document.createElement('div');
+  hint.className = 'muted';
+  hint.textContent = '👆 點一下路線就直接開始導航';
+  list.appendChild(hint);
   drawRoutes(true);
 }
 

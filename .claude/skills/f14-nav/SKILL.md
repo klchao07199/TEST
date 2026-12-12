@@ -90,3 +90,9 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
 - `app.js` 的 `geoWatchdog`（每 2 秒，只在真實導航中）：3 秒沒新位置 → `getCurrentPosition`；8 秒 → `startGeolocation()` 重新註冊；連續 3 次顯示「GPS 訊號中斷」。回到前景（visibilitychange / pageshow）也重新註冊。
 - 定位誤差 > 1 公里（「精確位置」關閉）時提示一次。
 - 測法：`stall.cjs` 類腳本覆寫 `watchPosition` 讓它回報後失效，再用 `context.setGeolocation` 移動。Chromium 模擬器剛換位置時 `getCurrentPosition` 會回 code 2，是模擬器現象。
+
+## 九、規劃畫面（v66）
+
+- 巷弄、國道優先、3 人以上、導航游標、音樂等選項收在 `<details id="optBox">`「⚙️ 路線與導航設定」，預設收起。
+- 點路線卡片 = 選這條並直接 `startNav(false)`（還沒定位時只選路線並提示）。地圖上點路線線段不會開始導航。
+- 圖磚 `tileerror` 時 1.5 秒後加 `?r=1` 重抓一次（避免灰色方塊）。

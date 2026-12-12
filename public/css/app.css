@@ -314,3 +314,10 @@ body.picking #poiBtns { display: none; }
 /* 深色地圖：國土測繪中心地圖反轉顏色（只套在底圖，不影響路線、圖示） */
 .tiles-dark { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6); }
 body.map-dark .leaflet-container { background: #1b1f27; }
+
+/* 路線與導航設定：預設收起來 */
+#optBox { margin: 6px 0 2px; }
+#optBox > summary { list-style: none; cursor: pointer; font-size: 14px; color: #93c5fd; padding: 6px 0; user-select: none; }
+#optBox > summary::-webkit-details-marker { display: none; }
+#optBox > summary::after { content: ' ▸'; }
+#optBox[open] > summary::after { content: ' ▾'; }
