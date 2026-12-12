@@ -144,6 +144,26 @@ async function resolveGmaps(u) {
   }
 }
 
+// 地址搜尋備援（與 _worker.js 的 geo 相同）：只轉送固定三個免費服務，不儲存
+const GEO = { nominatim: 'https://nominatim.openstreetmap.org/search', reverse: 'https://nominatim.openstreetmap.org/reverse', photon: 'https://photon.komoot.io/api/' };
+async function geoProxy(sp) {
+  const base = GEO[sp.get('src')];
+  if (!base) return [400, { error: 'src=nominatim|reverse|photon' }];
+  const q = new URLSearchParams(sp);
+  q.delete('src');
+  try {
+    const r = await fetch(`${base}?${q}`, { headers: { 'user-agent': 'F14-navigation/1.0 (+https://f14-1vl.pages.dev)', 'accept-language': 'zh-TW' }, signal: AbortSignal.timeout(10000) });
+    const text = await r.text();
+    try {
+      return [r.status, JSON.parse(text)];
+    } catch {
+      return [502, { error: `上游回應 ${r.status}` }];
+    }
+  } catch (e) {
+    return [502, { error: String(e.message || e) }];
+  }
+}
+
 const api = {
   '/api/status': async () => ({
     source: source.name,
@@ -174,6 +194,7 @@ const api = {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
+    if (url.pathname === '/api/geo') return sendJSON(res, ...(await geoProxy(url.searchParams)));
     if (url.pathname === '/api/gmaps') return sendJSON(res, ...(await resolveGmaps(url.searchParams.get('u') || '')));
     const handler = api[url.pathname];
     if (handler) {

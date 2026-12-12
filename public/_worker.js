@@ -3,6 +3,7 @@
 //   - /raw/...：轉送交通部公開 XML 原檔（不解析，手機自己解析；免費方案 CPU 時間很短）
 //   - /api/osm：轉送 OpenStreetMap 隧道與測速查詢（不儲存任何查詢；快取只存在使用者手機）
 //   - /api/gmaps：Google 地圖分享短網址 → 讀出它跳轉到哪個網址（不開 Google 頁面、不儲存任何東西）
+//   - /api/geo：地址／地標搜尋的備援（手機直接查 Nominatim、Photon 失敗時才用；不儲存任何查詢）
 //   - /api/status：告訴手機目前是 Cloudflare 版
 
 // 與 public/js/core/osm.js 的 overpassQuery 相同（本檔不能 import，Cloudflare Pages 直接執行；測試會比對兩者一致）
@@ -87,6 +88,28 @@ async function gmaps(url) {
   return json({ error: '跳轉太多次' }, 502);
 }
 
+// 地址搜尋備援：只轉送到固定的三個免費服務，不能拿來轉任意網址；不快取、不記錄
+const GEO = {
+  nominatim: 'https://nominatim.openstreetmap.org/search',
+  reverse: 'https://nominatim.openstreetmap.org/reverse',
+  photon: 'https://photon.komoot.io/api/',
+};
+async function geo(url) {
+  const base = GEO[url.searchParams.get('src')];
+  if (!base) return json({ error: 'src=nominatim|reverse|photon' }, 400);
+  const q = new URLSearchParams(url.searchParams);
+  q.delete('src');
+  try {
+    const r = await fetch(`${base}?${q}`, {
+      headers: { 'user-agent': 'F14-navigation/1.0 (+https://f14-1vl.pages.dev)', 'accept-language': 'zh-TW' },
+      signal: AbortSignal.timeout(10000),
+    });
+    return new Response(await r.text(), { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+  } catch (e) {
+    return json({ error: String(e.message || e) }, 502);
+  }
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -95,6 +118,7 @@ export default {
       if (p === '/api/status') return json({ edge: true, source: '高速公路局 + 公路局', live: true, cameras: 0 });
       if (p === '/api/osm') return await osm(url);
       if (p === '/api/gmaps') return await gmaps(url);
+      if (p === '/api/geo') return await geo(url);
       const m = /^\/raw\/(fw|thb|thbcctv|moi)\/(.+)$/.exec(p);
       if (m) return await raw(m[1], m[2]);
       if (p.startsWith('/api/')) return json({ error: 'Cloudflare 版不提供此功能' }, 404);

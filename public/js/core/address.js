@@ -9,7 +9,9 @@ export function normalizeQuery(q) {
   return String(q || '')
     .replace(/[０-９]/g, (c) => String(FULL.indexOf(c)))
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    // 開頭的郵遞區號（970、10491、970-01），後面接縣市名才算：Google、信封上的地址常帶，搜尋時去掉（「101大樓」不動）
+    .replace(/^\d{3}(?:\d{2,3})?(?:-\d{2})?\s*(?=[\u4e00-\u9fff]{2}[市縣])/, '');
 }
 export const toTai = (s) => s.replace(/台(?=[北中南東灣])/g, '臺');
 

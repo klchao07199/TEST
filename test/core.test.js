@@ -843,3 +843,12 @@ test('F-14 游標：機翼隨車速收放＋比例符合真機（翼展 19.5／1
   assert.ok(Math.abs(span(20) - 19.54) < 0.6, `張開翼展 ${span(20).toFixed(1)} m`);
   assert.ok(Math.abs(span(68) - 11.65) < 0.6, `收到底翼展 ${span(68).toFixed(1)} m`);
 });
+
+test('地址：開頭的郵遞區號要去掉', async () => {
+  const { normalizeQuery, parseTwAddress } = await import('../public/js/core/address.js');
+  assert.equal(normalizeQuery('970花蓮縣花蓮市中山路100號'), '花蓮縣花蓮市中山路100號');
+  assert.equal(normalizeQuery('10491 台北市中山區南京東路二段1號'), '台北市中山區南京東路二段1號');
+  assert.equal(normalizeQuery('970-01花蓮縣花蓮市中正路'), '花蓮縣花蓮市中正路');
+  assert.equal(normalizeQuery('101大樓'), '101大樓', '數字開頭的地標名稱不能被吃掉（只有 3 碼以上且後面接中文才算）');
+  assert.equal(parseTwAddress(normalizeQuery('970花蓮縣花蓮市中山路100號')).no, '100');
+});

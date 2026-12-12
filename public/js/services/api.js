@@ -77,6 +77,17 @@ export async function fetchRoutes(points, { alternatives = 3, bearings = null } 
 //    門牌查不到 → 先帶到那條路（標示「門牌查不到」，可再用地圖選點微調）
 // 2. 地標、店名（中友百貨、逢甲夜市）：Photon（OpenStreetMap 資料，中文店名找得比 Nominatim 準）
 // 3. 都沒有 → Nominatim 一般搜尋
+// 手機直接查失敗（例如 iCloud 私密轉送的共用網路被限流、服務忙碌）→ 改經過 F14 後端再查一次
+async function geoJSON(src, base, params, opt = {}) {
+  const qs = params instanceof URLSearchParams ? params : new URLSearchParams(params);
+  try {
+    return await getJSON(`${base}?${qs}`, opt);
+  } catch (e) {
+    const p = new URLSearchParams(qs);
+    p.set('src', src);
+    return getJSON(`api/geo?${p}`, { ...opt, timeout: Math.max(opt.timeout ?? 15000, 12000) });
+  }
+}
 const NOMI_GAP_MS = 1100; // Nominatim 規定每秒最多 1 次
 let lastNomi = 0;
 async function nominatim(params) {
@@ -84,7 +95,7 @@ async function nominatim(params) {
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   lastNomi = Date.now();
   const u = new URLSearchParams({ format: 'jsonv2', limit: '6', 'accept-language': 'zh-TW', countrycodes: 'tw', addressdetails: '1', ...params });
-  return getJSON(`${CONFIG.nominatimUrl}/search?${u}`);
+  return geoJSON('nominatim', `${CONFIG.nominatimUrl}/search`, u);
 }
 const fromNomi = (r, extra = {}) => ({ ...labelFromNominatim(r), lon: Number(r.lon), lat: Number(r.lat), ...extra });
 
@@ -108,7 +119,7 @@ async function geocodePlace(q, near) {
     u.set('lon', String(near[0]));
     u.set('lat', String(near[1]));
   }
-  const j = await getJSON(`${CONFIG.photonUrl}?${u}`, { timeout: 10000 });
+  const j = await geoJSON('photon', CONFIG.photonUrl, u, { timeout: 10000 });
   return (j.features || [])
     .filter((f) => !f.properties?.countrycode || f.properties.countrycode === 'TW')
     .map((f) => ({ ...labelFromPhoton(f), lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] }));
@@ -160,7 +171,7 @@ export async function geocode(q, near) {
 /** 座標 → 地址或地名（地圖選點後顯示用；查不到回傳 null） */
 export async function reverseGeocode([lon, lat]) {
   try {
-    const j = await getJSON(`${CONFIG.nominatimUrl}/reverse?format=jsonv2&zoom=18&accept-language=zh-TW&lat=${lat.toFixed(6)}&lon=${lon.toFixed(6)}`, { timeout: 8000 });
+    const j = await geoJSON('reverse', `${CONFIG.nominatimUrl}/reverse`, { format: 'jsonv2', zoom: '18', 'accept-language': 'zh-TW', lat: lat.toFixed(6), lon: lon.toFixed(6) }, { timeout: 8000 });
     const a = j.address || {};
     // 台灣地址：縣市 + 區 + 路 + 號，或地標名稱
     const road = [a.city || a.county, a.suburb || a.town || a.district, a.road, a.house_number ? `${a.house_number}號` : ''].filter(Boolean).join('');

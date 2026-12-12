@@ -363,8 +363,8 @@ async function search(inputId, onPick) {
       ul.appendChild(li);
     }
   } catch (e) {
-    const busy = /429|629|503|fetch|abort|network/i.test(e.message);
-    ul.innerHTML = `<li class="muted">${busy ? '搜尋服務暫時忙碌或連不上，請過幾秒再試一次' : `搜尋失敗：${esc(e.message)}`}</li>`;
+    const busy = /429|629|50[23]|fetch|abort|network|load failed|failed to fetch/i.test(e.message);
+    ul.innerHTML = `<li class="muted">${busy ? '地址搜尋服務暫時連不上（網路不穩或服務忙碌），請過幾秒再按一次搜尋' : `搜尋失敗：${esc(e.message)}`}</li>`;
   }
   // 找不到或不是想要的：一律提供地圖選點
   if (inputId === 'dest') {
