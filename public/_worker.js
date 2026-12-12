@@ -4,6 +4,7 @@
 //   - /api/osm：轉送 OpenStreetMap 隧道與測速查詢（不儲存任何查詢；快取只存在使用者手機）
 //   - /api/gmaps：Google 地圖分享短網址 → 讀出它跳轉到哪個網址（不開 Google 頁面、不儲存任何東西）
 //   - /api/geo：地址／地標搜尋的備援（手機直接查 Nominatim、Photon 失敗時才用；不儲存任何查詢）
+//   - /api/addr：某鄉鎮區某條路已登錄的門牌（OpenStreetMap Overpass，固定查詢格式；推算找不到的門牌位置用，不儲存）
 //   - /api/status：告訴手機目前是 Cloudflare 版
 
 // 與 public/js/core/osm.js 的 overpassQuery 相同（本檔不能 import，Cloudflare Pages 直接執行；測試會比對兩者一致）
@@ -110,6 +111,35 @@ async function geo(url) {
   }
 }
 
+// 與 public/js/core/address.js 的 addrQuery 相同（測試會比對）
+function addrQuery(county, dist, street) {
+  const area = dist
+    ? `area["name"="${county}"]["admin_level"="4"]->.c;area["name"="${dist}"]["admin_level"="7"](area.c)->.a;`
+    : `area["name"="${county}"]["admin_level"="4"]->.a;`;
+  return `[out:json][timeout:20];${area}nwr(area.a)["addr:street"="${street}"]["addr:housenumber"];out center tags 400;`;
+}
+const ADDR_PART = /^[\u4e00-\u9fff0-9]{1,24}$/;
+async function addr(url) {
+  const county = url.searchParams.get('county') || '';
+  const dist = url.searchParams.get('dist') || '';
+  const street = url.searchParams.get('street') || '';
+  if (!ADDR_PART.test(county) || !ADDR_PART.test(street) || (dist && !ADDR_PART.test(dist))) return json({ error: 'county、street（中文、數字）' }, 400);
+  try {
+    const r = await fetch(OVERPASS, {
+      method: 'POST',
+      body: 'data=' + encodeURIComponent(addrQuery(county, dist || null, street)),
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'f14-navigation' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) throw new Error(`Overpass ${r.status}`);
+    const j = await r.json();
+    const pts = (j.elements || []).map((e) => ({ hn: e.tags?.['addr:housenumber'], lon: e.lon ?? e.center?.lon, lat: e.lat ?? e.center?.lat })).filter((p) => p.hn && p.lon);
+    return new Response(JSON.stringify({ pts }), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+  } catch (e) {
+    return json({ error: String(e.message || e) }, 502);
+  }
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -119,6 +149,7 @@ export default {
       if (p === '/api/osm') return await osm(url);
       if (p === '/api/gmaps') return await gmaps(url);
       if (p === '/api/geo') return await geo(url);
+      if (p === '/api/addr') return await addr(url);
       const m = /^\/raw\/(fw|thb|thbcctv|moi)\/(.+)$/.exec(p);
       if (m) return await raw(m[1], m[2]);
       if (p.startsWith('/api/')) return json({ error: 'Cloudflare 版不提供此功能' }, 404);

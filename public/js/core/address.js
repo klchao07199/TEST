@@ -80,3 +80,60 @@ export function destFromSpeech(text) {
     .replace(/(好了|謝謝|吧|喔|啊)$/, '')
     .trim();
 }
+
+// ---------------------------------------------------------------- 門牌推算
+// OpenStreetMap 在台灣很多門牌沒有登錄。找不到你要的號碼時，抓同一鄉鎮區、同一條路已登錄的門牌，
+// 依「單雙號同一側、號碼越大越往後」推算位置，比直接帶到整條路的中間準很多。
+
+/** 地址欄位只允許中文、數字（拿來組 Overpass 查詢，不能夾帶其他語法） */
+export const validAddrPart = (s) => typeof s === 'string' && /^[一-鿿0-9]{1,24}$/.test(s);
+
+/** 某縣市（＋鄉鎮區）裡、某條路（含巷弄）上所有有門牌號碼的地點（與 _worker.js、server.js 的 addrQuery 相同） */
+export function addrQuery(county, dist, street) {
+  const area = dist
+    ? `area["name"="${county}"]["admin_level"="4"]->.c;area["name"="${dist}"]["admin_level"="7"](area.c)->.a;`
+    : `area["name"="${county}"]["admin_level"="4"]->.a;`;
+  return `[out:json][timeout:20];${area}nwr(area.a)["addr:street"="${street}"]["addr:housenumber"];out center tags 400;`;
+}
+
+/** 「123」「123號」「123-1」「123之1」→ { n: 123, sub: '1' }；看不懂回傳 null */
+export function houseNo(s) {
+  const m = String(s || '').trim().match(/^(\d+)(?:\s*(?:-|之)\s*(\d+))?\s*號?/);
+  return m ? { n: Number(m[1]), sub: m[2] || null } : null;
+}
+
+/**
+ * 在同一條路的已知門牌裡找 / 推算 no 號的位置。
+ * @param {{hn:string, lon:number, lat:number}[]} pts
+ * @param {string} no 例如 "300"、"300-1"
+ * @returns {{lon:number, lat:number, exact:boolean, from?:string[]}|null}
+ */
+export function locateHouse(pts, no) {
+  const want = houseNo(no);
+  if (!want) return null;
+  const list = pts.map((p) => ({ ...p, h: houseNo(p.hn) })).filter((p) => p.h && Number.isFinite(p.lon) && Number.isFinite(p.lat));
+  if (!list.length) return null;
+  const exact = list.find((p) => p.h.n === want.n && p.h.sub === want.sub) || (!want.sub ? null : list.find((p) => p.h.n === want.n && !p.h.sub));
+  if (exact) return { lon: exact.lon, lat: exact.lat, exact: exact.h.sub === want.sub, from: [exact.hn] };
+  const same = list.find((p) => p.h.n === want.n); // 要 300 號，只有 300之1 號
+  if (same) return { lon: same.lon, lat: same.lat, exact: false, from: [same.hn] };
+  // 同一側（單號／雙號）優先；同一側沒有才用另一側
+  const side = list.filter((p) => p.h.n % 2 === want.n % 2);
+  const use = side.length ? side : list;
+  const lo = use.filter((p) => p.h.n < want.n).sort((a, b) => b.h.n - a.h.n)[0];
+  const hi = use.filter((p) => p.h.n > want.n).sort((a, b) => a.h.n - b.h.n)[0];
+  if (lo && hi) {
+    const t = (want.n - lo.h.n) / (hi.h.n - lo.h.n);
+    return { lon: lo.lon + (hi.lon - lo.lon) * t, lat: lo.lat + (hi.lat - lo.lat) * t, exact: false, from: [lo.hn, hi.hn] };
+  }
+  const near = lo || hi; // 只有一邊：用最接近的號碼
+  return { lon: near.lon, lat: near.lat, exact: false, from: [near.hn] };
+}
+
+/** Nominatim 結果是不是在指定的鄉鎮區（羅東鎮的地址不能跑到冬山鄉） */
+export function inDistrict(r, dist) {
+  if (!dist) return true;
+  const a = r.address || {};
+  const names = [a.suburb, a.town, a.city, a.village, a.city_district, a.district, a.municipality].filter(Boolean).map(toTai);
+  return names.includes(toTai(dist));
+}

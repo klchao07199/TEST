@@ -859,3 +859,42 @@ test('地址：Google 地址含郵遞區號、村里、鄰也能拆對', async (
   assert.equal(parseTwAddress('台中市西屯區福安里5鄰福科路100號').road, '福科路');
   assert.equal(parseTwAddress('屏東縣里港鄉中山路1號').dist, '里港鄉', '「里港鄉」不是村里');
 });
+
+test('門牌推算：同側內插、精確命中、只有一邊', async () => {
+  const { locateHouse, houseNo, addrQuery, validAddrPart, inDistrict } = await import('../public/js/core/address.js');
+  assert.deepEqual(houseNo('123之1號'), { n: 123, sub: '1' });
+  assert.deepEqual(houseNo('45-2'), { n: 45, sub: '2' });
+  const pts = [
+    { hn: '100', lon: 120.0, lat: 24.0 },
+    { hn: '120', lon: 120.002, lat: 24.0 },
+    { hn: '101', lon: 120.0, lat: 24.001 },
+    { hn: '121', lon: 120.002, lat: 24.001 },
+    { hn: '130之1', lon: 120.01, lat: 24.0 },
+  ];
+  const a = locateHouse(pts, '110'); // 雙號：100～120 中間
+  assert.equal(a.exact, false);
+  assert.ok(Math.abs(a.lon - 120.001) < 1e-9 && a.lat === 24.0);
+  assert.deepEqual(a.from, ['100', '120']);
+  const b = locateHouse(pts, '111'); // 單號那一側
+  assert.ok(Math.abs(b.lat - 24.001) < 1e-9);
+  assert.equal(locateHouse(pts, '120').exact, true);
+  assert.equal(locateHouse(pts, '130').from[0], '130之1');
+  assert.deepEqual(locateHouse(pts, '90').from, ['100']);
+  assert.equal(locateHouse([], '1'), null);
+  assert.ok(validAddrPart('羅東鎮') && validAddrPart('中正路110巷'));
+  assert.ok(!validAddrPart('中正路"];out;') && !validAddrPart(''));
+  assert.match(addrQuery('宜蘭縣', '羅東鎮', '中正路'), /area\["name"="羅東鎮"\]\["admin_level"="7"\]/);
+  assert.ok(inDistrict({ address: { town: '羅東鎮' } }, '羅東鎮'));
+  assert.ok(!inDistrict({ address: { town: '冬山鄉' } }, '羅東鎮'));
+  assert.ok(inDistrict({ address: { suburb: '臺中市' } }, null));
+});
+
+test('_worker.js 與 server.js 的 addrQuery 和前端相同', async () => {
+  const { addrQuery } = await import('../public/js/core/address.js');
+  for (const f of ['../public/_worker.js', '../server.js']) {
+    const src = await (await import('node:fs/promises')).readFile(new URL(f, import.meta.url), 'utf8');
+    const fn = new Function(`${src.match(/function addrQuery[\s\S]*?\n}\n/)[0]}; return addrQuery;`)();
+    assert.equal(fn('宜蘭縣', '羅東鎮', '中正路'), addrQuery('宜蘭縣', '羅東鎮', '中正路'));
+    assert.equal(fn('臺中市', null, '崇德路三段'), addrQuery('臺中市', null, '崇德路三段'));
+  }
+});

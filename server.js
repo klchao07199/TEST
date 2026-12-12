@@ -164,6 +164,35 @@ async function geoProxy(sp) {
   }
 }
 
+// 與 public/js/core/address.js 的 addrQuery 相同（測試會比對）
+function addrQuery(county, dist, street) {
+  const area = dist
+    ? `area["name"="${county}"]["admin_level"="4"]->.c;area["name"="${dist}"]["admin_level"="7"](area.c)->.a;`
+    : `area["name"="${county}"]["admin_level"="4"]->.a;`;
+  return `[out:json][timeout:20];${area}nwr(area.a)["addr:street"="${street}"]["addr:housenumber"];out center tags 400;`;
+}
+const ADDR_PART = /^[\u4e00-\u9fff0-9]{1,24}$/;
+/** 某鄉鎮區某條路已登錄的門牌（與 _worker.js 的 /api/addr 相同；不儲存） */
+async function addrProxy(sp) {
+  const county = sp.get('county') || '';
+  const dist = sp.get('dist') || '';
+  const street = sp.get('street') || '';
+  if (!ADDR_PART.test(county) || !ADDR_PART.test(street) || (dist && !ADDR_PART.test(dist))) return [400, { error: 'county、street（中文、數字）' }];
+  try {
+    const r = await fetch(OVERPASS, {
+      method: 'POST',
+      body: 'data=' + encodeURIComponent(addrQuery(county, dist || null, street)),
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'f14-navigation' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!r.ok) throw new Error(`Overpass ${r.status}`);
+    const j = await r.json();
+    return [200, { pts: (j.elements || []).map((e) => ({ hn: e.tags?.['addr:housenumber'], lon: e.lon ?? e.center?.lon, lat: e.lat ?? e.center?.lat })).filter((p) => p.hn && p.lon) }];
+  } catch (e) {
+    return [502, { error: String(e.message || e) }];
+  }
+}
+
 const api = {
   '/api/status': async () => ({
     source: source.name,
@@ -195,6 +224,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname === '/api/geo') return sendJSON(res, ...(await geoProxy(url.searchParams)));
+    if (url.pathname === '/api/addr') return sendJSON(res, ...(await addrProxy(url.searchParams)));
     if (url.pathname === '/api/gmaps') return sendJSON(res, ...(await resolveGmaps(url.searchParams.get('u') || '')));
     const handler = api[url.pathname];
     if (handler) {

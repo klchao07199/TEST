@@ -1,5 +1,5 @@
 // 外部服務：路徑規劃、地點搜尋、天氣、OSM 隧道/測速照相、TDX 即時車流（經後端）
-import { normalizeQuery, toTai, parseTwAddress, labelFromNominatim, labelFromPhoton } from '../core/address.js';
+import { normalizeQuery, toTai, parseTwAddress, labelFromNominatim, labelFromPhoton, addressText, houseNo, locateHouse, inDistrict } from '../core/address.js';
 import { parseCSV, normalizeCameraRecords } from '../core/speedcams.js';
 import { CONFIG } from '../config.js';
 import { describeWeather } from '../core/weather-codes.js';
@@ -119,17 +119,51 @@ async function nominatim(params) {
 }
 const fromNomi = (r, extra = {}) => ({ ...labelFromNominatim(r), lon: Number(r.lon), lat: Number(r.lat), ...extra });
 
+/** 某鄉鎮區某條路上已登錄的門牌（經過 F14 後端查 OpenStreetMap Overpass） */
+async function houseNumbers(county, dist, street) {
+  const p = new URLSearchParams({ county, dist, street });
+  const j = await getJSON(`api/addr?${p}`, { timeout: 18000 });
+  return j.pts || [];
+}
+
 async function geocodeAddress(a) {
   const city = a.county || a.dist; // OpenStreetMap 的「城市」是縣市；沒寫縣市就用區
   const road = a.lane ? `${a.road}${a.lane}巷` : a.road;
+  const street = `${road}${a.alley ? `${a.alley}弄` : ''}`;
+  const sameRoad = (r) => toTai(r.address?.road || '').startsWith(toTai(a.road));
   if (a.no) {
-    const j = await nominatim({ street: `${a.no} ${road}`, city });
-    const hit = j.filter((r) => r.address?.house_number);
+    const want = houseNo(a.no);
+    const j = await nominatim({ street: `${a.no} ${road}`, city, limit: '20' });
+    // 門牌號碼要一樣（1 號不能給 18之1 號）、鄉鎮區要一樣（羅東鎮不能給冬山鄉）、路名要一樣
+    const hit = j
+      .filter((r) => sameRoad(r) && inDistrict(r, a.dist) && houseNo(r.address?.house_number)?.n === want.n)
+      .sort((x, y) => (houseNo(x.address.house_number).sub ? 1 : 0) - (houseNo(y.address.house_number).sub ? 1 : 0));
     if (hit.length) return hit.map((r) => fromNomi(r));
+    // 地圖資料沒有這個門牌：用同一鄉鎮區、同一條路已登錄的門牌推算位置
+    if (a.county && a.dist) {
+      try {
+        const loc = locateHouse(await houseNumbers(toTai(a.county), toTai(a.dist), street), a.no);
+        if (loc) {
+          return [{
+            name: addressText({ ...a, county: toTai(a.county), dist: toTai(a.dist) }),
+            detail: loc.exact ? '' : `地圖資料沒有 ${a.no} 號，依附近 ${loc.from.join('、')} 號推算的位置`,
+            lon: loc.lon,
+            lat: loc.lat,
+            approx: !loc.exact,
+            inferred: !loc.exact,
+          }];
+        }
+      } catch {
+        /* Overpass 忙碌：退回找那條路 */
+      }
+    }
   }
-  // 門牌查不到：先找那條路（同名路很多，用區名篩選）
-  let j = await nominatim({ street: a.road, city });
-  if (a.dist && a.county) j = j.filter((r) => !r.address?.suburb || r.address.suburb === a.dist || !j.some((x) => x.address?.suburb === a.dist));
+  // 門牌查不到：先找那條路，一定要在你寫的鄉鎮區裡
+  let j = (await nominatim({ street: a.road, city })).filter(sameRoad);
+  if (a.dist) {
+    const inD = j.filter((r) => inDistrict(r, a.dist));
+    j = inD.length ? inD : (await nominatim({ street: a.road, city: a.dist })).filter((r) => sameRoad(r) && inDistrict(r, a.dist));
+  }
   return j.map((r) => fromNomi(r, { approx: !!a.no, detail: a.no ? `找不到 ${a.no} 號的位置，先帶到 ${a.road}，可用地圖選點微調` : labelFromNominatim(r).detail }));
 }
 
@@ -176,7 +210,7 @@ export async function geocode(q, near) {
   };
   let res = [];
   if (addr) res = await tryIt(() => geocodeAddress(addr));
-  if (!res.length || res.every((r) => r.approx)) res = res.concat(await tryIt(() => geocodePlace(nq, near)));
+  if (!res.length || res.every((r) => r.approx && !r.inferred)) res = res.concat(await tryIt(() => geocodePlace(nq, near)));
   if (!res.length) {
     res = await tryIt(async () => {
       const p = { q: toTai(nq) };
