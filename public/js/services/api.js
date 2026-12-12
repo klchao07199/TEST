@@ -161,7 +161,7 @@ async function geocodeAddress(a) {
         if (loc) {
           return [{
             name: addressText({ ...a, county: toTai(a.county), dist: toTai(a.dist) }),
-            detail: loc.exact ? '' : `地圖資料沒有 ${a.no} 號，依附近 ${loc.from.join('、')} 號推算的位置`,
+            detail: loc.exact ? '' : `地圖資料沒有 ${a.no} 號，依附近 ${loc.from.map((h) => h.replace(/號$/, '')).join('、')} 號推算的位置`,
             lon: loc.lon,
             lat: loc.lat,
             approx: !loc.exact,
