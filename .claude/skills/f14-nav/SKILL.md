@@ -34,6 +34,7 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
   - 被退回過：卡通熊貓（太可愛）、v59 更大前翼。
 - **地圖底圖**（`public/js/core/basemap.js`，🗺️ 按鈕，存 `f14-basemap`）：預設「自動」＝白天國土測繪中心 EMAP、日落後同一張圖 CSS 反轉成深色；另可選衛星照片（PHOTO2）、OpenStreetMap。手機直接向來源讀圖，App 不存、不轉發，標示「© 內政部國土測繪中心」。CARTO 從 2026 起要金鑰（圖上寫 API KEY REQUIRED），Google／Apple 條款不准，Mapbox 等要帳號，都不能用。
 - **貼上 Google 地圖**（`core/gmaps.js`）：目的地欄位貼上分享文字／連結 → 自動設目的地並規劃。短網址由後端 `/api/gmaps` 只讀 302 跳轉位置（只接受 maps.app.goo.gl 等，不讀 Google 頁面、不存）；地點用圖釘座標 `!3d!4d`；路線 `/dir/` 用 data 的 `!1d經度!2d緯度`（`!1m0` 是「我的位置」）或 `api=1` 的 destination/waypoints。起點一律用目前位置；中間的地點變成經過點，`S.viaMust` 一定走經過它們的路線。
+- **地址搜尋備援**：手機直接查 Nominatim／Photon 失敗（iCloud 私密轉送等共用出口常被限流 → Safari 顯示「Load failed」）時，`api.js` 的 `geoJSON` 改打 `/api/geo?src=nominatim|reverse|photon`，由 Cloudflare 後端用自己的連線轉送（只准這三個固定網址、User-Agent 標明 F14、不快取不記錄）。國土測繪中心的搜尋 API 只開放給它自己網站（TextQueryMap 回 PERMISSION DENIED），不要偽造 Referer 去用。開頭郵遞區號（後面接縣市名）在 `normalizeQuery` 去掉。
 - **路況顏色**（`public/js/core/traffic.js` 的 `speedClass`）：
   車速 0 且持續 2 分鐘以上 深咖啡 `#3b1a08`；未滿 20 咖啡 `#8b4513`；20～39 紅；40～59 橘；60 以上綠；沒資料維持藍色。事故施工是紫色虛線。
 - **隱私：每個人的導航紀錄只存在自己的手機**（目的地、我的最愛、搜尋、個人行車紀錄都放 localStorage / Cache Storage）。網站與伺服器不收、不存任何人的查詢或軌跡；不要加 KV、資料庫或上傳 API。
