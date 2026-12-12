@@ -83,3 +83,10 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
 ## 七、網路白名單
 
 容器只能連環境允許的主機。需要新的免費資料來源時，先 `get_environment`，再用 `update_environment` 加精確主機名（例如 `api.nlsc.gov.tw`、`photon.komoot.io`）。不要偽造 Referer 等標頭去存取只開放給官方網站的服務。
+
+## 八、GPS 追蹤（v65）
+
+- iPhone 鎖屏、切 App 回來後，`watchPosition` 常常不再回報 → 飛機游標停在原地。
+- `app.js` 的 `geoWatchdog`（每 2 秒，只在真實導航中）：3 秒沒新位置 → `getCurrentPosition`；8 秒 → `startGeolocation()` 重新註冊；連續 3 次顯示「GPS 訊號中斷」。回到前景（visibilitychange / pageshow）也重新註冊。
+- 定位誤差 > 1 公里（「精確位置」關閉）時提示一次。
+- 測法：`stall.cjs` 類腳本覆寫 `watchPosition` 讓它回報後失效，再用 `context.setGeolocation` 移動。Chromium 模擬器剛換位置時 `getCurrentPosition` 會回 code 2，是模擬器現象。

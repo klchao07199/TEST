@@ -250,34 +250,72 @@ const clock = () => (S.nav?.sim ? S.nav.sim.clock() : Date.now());
 const here = () => S.origin || S.pos;
 
 // ---------------------------------------------------------------- 定位
+let geoWatchId = null;
+let lastFixAt = 0; // 最後一次收到 GPS 位置的時間
+let geoRestarts = 0;
+let lowAccWarned = false;
+function onGeoFix(p) {
+  lastFixAt = Date.now();
+  geoRestarts = 0;
+  const pos = [p.coords.longitude, p.coords.latitude];
+  const first = !S.pos;
+  S.pos = pos;
+  if (Number.isFinite(p.coords.heading)) S.heading = p.coords.heading;
+  if (Number.isFinite(p.coords.speed)) S.speedKmh = p.coords.speed * 3.6;
+  // iPhone 關掉「精確位置」時誤差好幾公里、很久才更新一次 → 游標看起來不會動
+  if (S.nav && !lowAccWarned && p.coords.accuracy > 1000) {
+    lowAccWarned = true;
+    toast(`定位誤差約 ${(p.coords.accuracy / 1000).toFixed(1)} 公里，游標會不太動：請到 iPhone「設定 > 隱私權與安全性 > 定位服務 > Safari 網站」打開「精確位置」`, 10000);
+  }
+  if (first) {
+    map.setView(ll(pos), 14);
+    refreshWeather();
+    updateButtons();
+  }
+  if (!S.nav?.sim) {
+    meMarker.setLatLng(ll(pos)).addTo(map);
+    if (S.nav) onPosition(pos, S.speedKmh);
+  }
+}
+/** 開始（或重新開始）追蹤 GPS。iPhone 鎖屏、切 App 回來後，舊的追蹤常常不再回報位置，要重新註冊 */
 function startGeolocation() {
   if (!('geolocation' in navigator)) {
     $('wxHere').querySelector('.val').textContent = '此裝置不支援定位';
     return;
   }
-  navigator.geolocation.watchPosition(
-    (p) => {
-      const pos = [p.coords.longitude, p.coords.latitude];
-      const first = !S.pos;
-      S.pos = pos;
-      if (Number.isFinite(p.coords.heading)) S.heading = p.coords.heading;
-      if (Number.isFinite(p.coords.speed)) S.speedKmh = p.coords.speed * 3.6;
-      if (first) {
-        map.setView(ll(pos), 14);
-        refreshWeather();
-        updateButtons();
-      }
-      if (!S.nav?.sim) {
-        meMarker.setLatLng(ll(pos)).addTo(map);
-        if (S.nav) onPosition(pos, S.speedKmh);
-      }
-    },
+  if (geoWatchId !== null) navigator.geolocation.clearWatch(geoWatchId);
+  geoWatchId = navigator.geolocation.watchPosition(
+    onGeoFix,
     (e) => {
+      if (S.pos) return; // 已經有位置：交給下面的看門狗重新接上，不蓋掉天氣欄
       $('wxHere').querySelector('.val').textContent = `無法定位（${e.message}），可在「起點」輸入地點`;
     },
-    { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 },
+    { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 },
   );
 }
+/**
+ * 導航中的 GPS 看門狗：3 秒沒有新位置 → 主動要一次位置；8 秒還沒有 → 重新註冊追蹤。
+ * （iPhone 鎖屏、切 App 回來後舊的追蹤常常不再回報，飛機游標就會停在原地）
+ */
+let geoAsking = false;
+function geoWatchdog() {
+  if (!S.nav || S.nav.sim || document.hidden || !('geolocation' in navigator)) return;
+  const silent = Date.now() - lastFixAt;
+  if (silent < 3000) return;
+  if (silent >= 8000) {
+    geoRestarts++;
+    startGeolocation();
+    if (geoRestarts === 3) toast('GPS 訊號中斷，正在重新定位…（地下道、室內停車場收不到是正常的）', 6000);
+  }
+  if (geoAsking) return;
+  geoAsking = true;
+  navigator.geolocation.getCurrentPosition(
+    (p) => { geoAsking = false; onGeoFix(p); },
+    () => { geoAsking = false; },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 },
+  );
+}
+setInterval(geoWatchdog, 2000);
 
 // ---------------------------------------------------------------- 天氣
 /** 天氣：前三項固定（溫度、降雨、風速），第四項依各地情況顯示最該注意的事 */
@@ -2073,8 +2111,16 @@ async function checkUpdate() {
     /* 沒網路：下次再查 */
   }
 }
-document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkUpdate());
-window.addEventListener('pageshow', (e) => e.persisted && checkUpdate());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  checkUpdate();
+  startGeolocation(); // 回到前景：重新接上 GPS（iPhone 背景後舊的追蹤可能已失效）
+});
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted) return;
+  checkUpdate();
+  startGeolocation();
+});
 setInterval(checkUpdate, 10 * 60_000);
 checkUpdate();
 $('appVer').textContent = `版本 ${APP_VERSION}`;

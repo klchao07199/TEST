@@ -1,6 +1,6 @@
 // 可調整設定。外部服務端點可改成自架伺服器。
 // 這一版的版本號：必須跟 sw.js 的 VERSION 一樣（測試會檢查）
-export const APP_VERSION = 'f14-v64';
+export const APP_VERSION = 'f14-v65';
 
 export const CONFIG = {
   osrmUrl: 'https://router.project-osrm.org', // 路徑規劃（OSRM）
