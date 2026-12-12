@@ -48,8 +48,6 @@
     <div id="navMini" hidden>
       <div class="mi"><b id="miniEta">—</b><small>預計抵達</small></div>
       <div class="mi"><b id="miniDist">—</b><small>剩餘距離</small></div>
-      <button id="miniMute" class="btn" title="語音開關">🔊</button>
-      <button id="miniMic" class="btn" title="新增目的地">🎤</button>
       <button id="miniStop" class="btn danger">結束</button>
     </div>
     <div id="chips">
@@ -130,6 +128,9 @@
     <button id="fuelBtn" class="btn" title="加油站">⛽</button>
     <button id="parkBtn" class="btn" title="停車場">🅿️</button>
     <button id="mapBtn" class="btn" title="切換地圖">🗺️</button>
+    <!-- 導航中才出現：語音開關、說出新目的地 -->
+    <button id="miniMute" class="btn navonly" title="語音開關">🔊</button>
+    <button id="miniMic" class="btn navonly" title="新增目的地">🎤</button>
   </div>
   <div id="mapPick" hidden>
     <div class="sp-box">

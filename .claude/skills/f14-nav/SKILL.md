@@ -96,3 +96,8 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
 - 巷弄、國道優先、3 人以上、導航游標、音樂等選項收在 `<details id="optBox">`「⚙️ 路線與導航設定」，預設收起。
 - 點路線卡片 = 選這條並直接 `startNav(false)`（還沒定位時只選路線並提示）。地圖上點路線線段不會開始導航。
 - 圖磚 `tileerror` 時 1.5 秒後加 `?r=1` 重抓一次（避免灰色方塊）。
+
+## 十、導航畫面上方（v68）
+
+- `#navMini` 只留預計抵達、剩餘距離（48px，距離單位用 `bigDist()` 縮成 22px）和「結束」。
+- 語音開關 `#miniMute`、麥克風 `#miniMic` 放在地圖左側 `#poiBtns`（class `navonly`，只在 `body.navmax` 顯示）。
