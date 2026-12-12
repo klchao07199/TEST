@@ -1,5 +1,5 @@
 // 外部服務：路徑規劃、地點搜尋、天氣、OSM 隧道/測速照相、TDX 即時車流（經後端）
-import { normalizeQuery, toTai, parseTwAddress, labelFromNominatim, labelFromPhoton, addressText, houseNo, locateHouse, inDistrict } from '../core/address.js';
+import { normalizeQuery, toTai, parseTwAddress, labelFromNominatim, labelFromPhoton, addressText, houseNo, locateHouse, inDistrict, addrQuery } from '../core/address.js';
 import { parseCSV, normalizeCameraRecords } from '../core/speedcams.js';
 import { CONFIG } from '../config.js';
 import { describeWeather } from '../core/weather-codes.js';
@@ -119,11 +119,23 @@ async function nominatim(params) {
 }
 const fromNomi = (r, extra = {}) => ({ ...labelFromNominatim(r), lon: Number(r.lon), lat: Number(r.lat), ...extra });
 
-/** 某鄉鎮區某條路上已登錄的門牌（經過 F14 後端查 OpenStreetMap Overpass） */
+/**
+ * 某鄉鎮區某條路上已登錄的門牌（OpenStreetMap Overpass）。
+ * 手機先直連 Overpass；2 秒沒回應同時走 F14 後端；最多等 6 秒，等不到就放棄（改帶到那條路）
+ */
 async function houseNumbers(county, dist, street) {
-  const p = new URLSearchParams({ county, dist, street });
-  const j = await getJSON(`api/addr?${p}`, { timeout: 18000 });
-  return j.pts || [];
+  const toPts = (j) => (j.elements || []).map((e) => ({ hn: e.tags?.['addr:housenumber'], lon: e.lon ?? e.center?.lon, lat: e.lat ?? e.center?.lat })).filter((p) => p.hn && p.lon);
+  const direct = () =>
+    getJSON(CONFIG.overpassUrl, {
+      method: 'POST',
+      body: 'data=' + encodeURIComponent(addrQuery(county, dist, street)),
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      timeout: 9000,
+    }).then(toPts);
+  const proxy = () => getJSON(`api/addr?${new URLSearchParams({ county, dist, street })}`, { timeout: 7000 }).then((j) => j.pts || []);
+  const later = new Promise((r) => setTimeout(r, 2000)).then(proxy);
+  const cap = new Promise((_, rej) => setTimeout(() => rej(new Error('門牌資料逾時')), 6000));
+  return Promise.race([Promise.any([direct(), later]), cap]);
 }
 
 async function geocodeAddress(a) {
@@ -133,6 +145,9 @@ async function geocodeAddress(a) {
   const sameRoad = (r) => toTai(r.address?.road || '').startsWith(toTai(a.road));
   if (a.no) {
     const want = houseNo(a.no);
+    // 門牌推算資料跟第一次查詢同時抓，查不到門牌時不用再多等
+    const nums = a.county && a.dist ? houseNumbers(toTai(a.county), toTai(a.dist), street) : null;
+    nums?.catch(() => {});
     const j = await nominatim({ street: `${a.no} ${road}`, city, limit: '20' });
     // 門牌號碼要一樣（1 號不能給 18之1 號）、鄉鎮區要一樣（羅東鎮不能給冬山鄉）、路名要一樣
     const hit = j
@@ -140,9 +155,9 @@ async function geocodeAddress(a) {
       .sort((x, y) => (houseNo(x.address.house_number).sub ? 1 : 0) - (houseNo(y.address.house_number).sub ? 1 : 0));
     if (hit.length) return hit.map((r) => fromNomi(r));
     // 地圖資料沒有這個門牌：用同一鄉鎮區、同一條路已登錄的門牌推算位置
-    if (a.county && a.dist) {
+    if (nums) {
       try {
-        const loc = locateHouse(await houseNumbers(toTai(a.county), toTai(a.dist), street), a.no);
+        const loc = locateHouse(await nums, a.no);
         if (loc) {
           return [{
             name: addressText({ ...a, county: toTai(a.county), dist: toTai(a.dist) }),

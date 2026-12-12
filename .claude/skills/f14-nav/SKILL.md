@@ -103,3 +103,11 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
 - v68 曾把語音、麥克風移到地圖左側，使用者要求還原，不要再移。
 - v70：`#navMini` 下方加 `#navWx`（`drawNavWx()`），顯示目的地抵達時的溫度、降雨（下雨顯示雨量 mm，沒下雨顯示降雨機率）、風力；只在導航中顯示，跟著 `refreshWeather()` 更新。
 - v71：`api.js` 的 `geoJSON` 先直連查詢服務，2.5 秒沒回應就同時走 `/api/geo` 備援，先成功的用；直連失敗過 10 分鐘內直接走備援（手機網路慢時不會再等 15 秒逾時）。測法 `hang.cjs`：用 `page.route` 讓直連卡住不回應。
+
+## 十一、地址搜尋準確度（v72–v73）
+
+- 免費資料（OpenStreetMap）在台灣很多門牌沒登錄；舊版會把別鄉鎮的同名路、別的號碼當答案（員林→花壇、羅東→冬山）。
+- `geocodeAddress`：Nominatim 結果必須「路名相同、鄉鎮區相同（`inDistrict`）、門牌主號相同（`houseNo`）」才算找到。
+- 找不到門牌：同時抓的 Overpass 門牌資料（`addrQuery`，手機直連 overpass-api.de，2 秒後同時走 `/api/addr`，最多 6 秒）用 `locateHouse` 依同側單雙號內插推算，標「依附近 X、Y 號推算」。再不行才帶到該鄉鎮的那條路。
+- Cloudflare 連 overpass-api.de 會被拒（521），`_worker.js` 的 `overpassFetch` 依序試其他公開 Overpass 站，但常逾時；不要只靠後端。容器也連不到 Overpass，推算流程用 Playwright 假資料測（`infer.cjs`）。
+- 驗證用 20 個全台真實地址（`addrs.txt` + `many.cjs`）在線上網站跑，必須逐筆看鄉鎮和號碼是否正確，不能只看「有結果」。
