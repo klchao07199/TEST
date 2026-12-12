@@ -924,3 +924,36 @@ test('_worker.js 與 server.js 的 /api/route 只接受路線查詢格式', asyn
   assert.ok(!re.test('/route/v1/driving/120.1,24.1;120.2,24.2?x=<script>'));
   assert.ok(!re.test('//evil.com/route/v1/driving/1,2;3,4?a=b'));
 });
+
+test('中文門牌數字：110巷二八號、一百一十巷二十八號、之一', async () => {
+  const { cnNum, parseTwAddress } = await import('../public/js/core/address.js');
+  assert.equal(cnNum('二八'), '28');
+  assert.equal(cnNum('二十八'), '28');
+  assert.equal(cnNum('一百一十'), '110');
+  assert.equal(cnNum('一一〇'), '110');
+  assert.equal(cnNum('十五'), '15');
+  assert.equal(cnNum('三百零五'), '305');
+  assert.deepEqual(parseTwAddress('花蓮市中正路110巷二八號'), { road: '中正路', dist: '花蓮市', lane: '110', no: '28' });
+  assert.deepEqual(parseTwAddress('花蓮縣花蓮市中正路一百一十巷二十八號'), { road: '中正路', county: '花蓮縣', dist: '花蓮市', lane: '110', no: '28' });
+  assert.equal(parseTwAddress('臺中市北區三民路三段一二九號').road, '三民路三段'); // 「三段」不動
+  assert.equal(parseTwAddress('高雄市七賢三路20號').road, '七賢三路');
+});
+
+test('找不到路（NoRoute）時把終點挪到旁邊再試', async () => {
+  const { mainRoutes } = await import('../public/js/services/planner.js');
+  const dest = [121.5973, 23.9696];
+  const calls = [];
+  const deps = {
+    fetchRoutes: async (pts) => {
+      calls.push(pts);
+      if (pts[1] === dest) throw Object.assign(new Error('找不到路'), { final: true });
+      if (pts[1][0] > dest[0]) return [{ ok: 1 }];
+      throw Object.assign(new Error('找不到路'), { final: true });
+    },
+  };
+  const r = await mainRoutes([120.5, 24.0], dest, deps);
+  assert.equal(r.nudged, true);
+  assert.equal(r[0].ok, 1);
+  // 連線錯誤（不是找不到路）不亂挪，直接回報
+  await assert.rejects(mainRoutes([120.5, 24.0], dest, { fetchRoutes: async () => { throw new Error('沒有回應'); } }), /沒有回應/);
+});

@@ -111,6 +111,31 @@ const routeKey = (r) =>
   `${r.alley.valid ? 1 : 0}:${routeRoads(r.raw, { minKm: 3 }).map((p) => p.label).join('>')}:${Math.round(r.raw.distance / 2000)}`;
 
 /**
+ * 主要路線。導航引擎回「找不到路」（起點或終點被對到不相連的小路、停車場、施工封閉段）時，
+ * 把終點、起點往四周挪約 150 公尺再試，先成功的用；全部不行才回報找不到路
+ */
+export async function mainRoutes(origin, dest, deps) {
+  try {
+    return await deps.fetchRoutes([origin, dest], { alternatives: 3 });
+  } catch (e) {
+    if (!e.final) throw e;
+    const d = 0.0015;
+    const around = (p) => [[d, 0], [-d, 0], [0, d], [0, -d]].map(([x, y]) => [p[0] + x, p[1] + y]);
+    const tries = [around(dest).map((q) => [origin, q]), around(origin).map((q) => [q, dest])];
+    for (const set of tries) {
+      try {
+        const r = await Promise.any(set.map((pts) => deps.fetchRoutes(pts, { alternatives: 3 })));
+        r.nudged = true;
+        return r;
+      } catch {
+        /* 下一組 */
+      }
+    }
+    throw e;
+  }
+}
+
+/**
  * 取得並排序候選路線。
  * deps: { fetchRoutes(points, opt) }
  * 回傳 { routes: [...含 valid / trafficDuration], best }
@@ -141,7 +166,7 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [], budgetMs 
         .then((v) => (v?.[0] ? [Object.assign(evaluate(wrapRoute(v[0]), ctx), { via: true })] : []))
         .catch(() => []) // 經過點無法到達：只顯示一般路線
     : Promise.resolve([]);
-  const raw = await deps.fetchRoutes([origin, dest], { alternatives: 3 });
+  const raw = await mainRoutes(origin, dest, deps);
   let routes = raw.map(wrapRoute);
   routes.forEach((r) => evaluate(r, ctx));
   routes.push(...(await viaP));
@@ -234,7 +259,7 @@ export async function planRoutes(origin, dest, ctx, deps, { vias = [], budgetMs 
   routes = routes.slice(0, MAX_ROUTES);
   if (via && !routes.includes(via)) routes[MAX_ROUTES - 1] = via;
   // 一律不走巷弄：找不到就回傳 null，不導航
-  return { routes, best: routes.find(usable) || routes.find((r) => r.alley.valid) || null };
+  return { routes, best: routes.find(usable) || routes.find((r) => r.alley.valid) || null, nudged: !!raw.nudged };
 }
 
 /**

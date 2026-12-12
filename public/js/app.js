@@ -1157,7 +1157,7 @@ async function plan() {
       S.ctx.vds = []; // 模擬路況等選定路線後再放
       S.demoAnchor = null;
     }
-    const { routes, best } = await planRoutes(from, S.dest, S.ctx, deps, { vias: S.vias, budgetMs: Math.max(2500, 9000 - (Date.now() - t0)) });
+    const { routes, best, nudged } = await planRoutes(from, S.dest, S.ctx, deps, { vias: S.vias, budgetMs: Math.max(2500, 9000 - (Date.now() - t0)) });
     S.routes = routes.map(decorate);
     S.active = best;
     // 從 Google 地圖帶進來的經過點是你要去的地方：一定走經過它們的那條
@@ -1200,6 +1200,7 @@ async function plan() {
       toast(msg, 8000);
       speak(msg);
     }
+    if (nudged) toast('目的地（或你的位置）旁邊的路跟其他道路不相連，已改到約 150 公尺內開得到的位置', 8000);
     refreshWeather();
   } catch (e) {
     $('routeList').innerHTML = `<span class="muted">規劃失敗：${zhError(e)}</span>`;

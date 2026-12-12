@@ -4,10 +4,30 @@
 
 const FULL = '０１２３４５６７８９';
 
+const CN_DIGIT = { 零: 0, 〇: 0, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+/** 中文數字 → 阿拉伯數字字串：「二十八」「一百一十」→ 位值；「二八」「一一〇」→ 逐字 */
+export function cnNum(t) {
+  if (!/[十百千]/.test(t)) return [...t].map((c) => CN_DIGIT[c] ?? '').join('');
+  let n = 0;
+  let cur = 0;
+  for (const c of t) {
+    if (c in CN_DIGIT) cur = CN_DIGIT[c];
+    else {
+      const u = { 十: 10, 百: 100, 千: 1000 }[c];
+      n += (cur || (u === 10 ? 1 : 0)) * u;
+      cur = 0;
+    }
+  }
+  return String(n + cur);
+}
+
 /** 全形數字轉半形、去空白、「台」統一成「臺」（OpenStreetMap 的縣市名用「臺」） */
 export function normalizeQuery(q) {
   return String(q || '')
     .replace(/[０-９]/g, (c) => String(FULL.indexOf(c)))
+    // 巷、弄、號、樓、鄰、之 前後的中文數字 → 阿拉伯數字（語音輸入、手寫常見「110巷二八號」「三樓之一」）；「三段」不動
+    .replace(/[零〇一二兩三四五六七八九十百千]+(?=[巷弄號樓鄰])/g, cnNum)
+    .replace(/之([零〇一二兩三四五六七八九十]+)/g, (_, n) => `之${cnNum(n)}`)
     .replace(/\s+/g, ' ')
     .trim()
     // 開頭的郵遞區號（970、10491、970-01），後面接縣市名才算：Google、信封上的地址常帶，搜尋時去掉（「101大樓」不動）
