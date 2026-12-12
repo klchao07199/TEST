@@ -231,9 +231,10 @@ body.picking #compass { display: none; }
 #navMini { display: flex; align-items: center; gap: 10px; }
 #navMini[hidden] { display: none; }
 #navMini .mi { flex: 1; display: flex; flex-direction: column; align-items: center; background: #0b1220; border: 1px solid var(--line); border-radius: 12px; padding: 4px 6px; min-width: 0; }
-#navMini .mi b { font-size: 28px; line-height: 1.15; white-space: nowrap; }
-#navMini .mi small { font-size: 12px; color: #94a3b8; }
-#navMini .btn { flex: none; padding: 12px 12px; font-size: 18px; }
+#navMini { gap: 6px; }
+#navMini .mi b { font-size: 38px; line-height: 1.1; white-space: nowrap; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
+#navMini .mi small { font-size: 14px; color: #94a3b8; }
+#navMini .btn { flex: none; padding: 12px 8px; font-size: 18px; }
 body.navmax #top { padding-bottom: 6px; background: rgba(15, 23, 42, .88); }
 body.navmax #top > :not(#navMini) { display: none !important; }
 body.navmax #sheet { display: none; }
@@ -321,3 +322,4 @@ body.map-dark .leaflet-container { background: #1b1f27; }
 #optBox > summary::-webkit-details-marker { display: none; }
 #optBox > summary::after { content: ' ▸'; }
 #optBox[open] > summary::after { content: ' ▾'; }
+#navMini .mi b .unit { font-size: 20px; margin-left: 3px; font-weight: 600; }

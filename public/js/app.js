@@ -1407,7 +1407,7 @@ async function startNav(sim) {
   document.body.classList.add('navmax');
   $('navMini').hidden = false;
   $('miniEta').textContent = '—';
-  $('miniDist').textContent = fmtDist(S.active.raw.distance);
+  $('miniDist').innerHTML = bigDist(S.active.raw.distance);
   if (sim) {
     S.nav.sim.start();
     const p0 = S.active.index.coords[0];
@@ -1566,6 +1566,12 @@ function followMe(latlng, zoom, animate) {
   if (Math.abs(delta.x) + Math.abs(delta.y) > 1) map.panBy(delta, { animate: !!animate });
 }
 
+/** 剩餘距離：數字大、單位小（導航畫面上方，字放大後才放得下） */
+function bigDist(m) {
+  const t = fmtDist(m);
+  const k = t.match(/^([\d.,]+)\s*(.*)$/);
+  return k ? `${k[1]}<span class="unit">${esc(k[2])}</span>` : esc(t);
+}
 /** 每次位置更新 */
 function onPosition(p, speedKmh) {
   setJetSweep(speedKmh);
@@ -1603,7 +1609,7 @@ function onPosition(p, speedKmh) {
   $('remTime').textContent = fmtDur(remTime);
   $('eta').textContent = fmtClock(new Date(clock() + remTime * 1000));
   $('miniEta').textContent = $('eta').textContent;
-  $('miniDist').textContent = fmtDist(remDist);
+  $('miniDist').innerHTML = bigDist(remDist);
   $('curSpeed').textContent = Number.isFinite(speedKmh) ? `${Math.round(speedKmh)}` : '—';
   n.speed = speedKmh;
 
