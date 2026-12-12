@@ -236,7 +236,7 @@ body.picking #compass { display: none; }
 #navMini .mi small { font-size: 14px; color: #94a3b8; }
 #navMini .btn { flex: none; padding: 12px 8px; font-size: 18px; }
 body.navmax #top { padding-bottom: 6px; background: rgba(15, 23, 42, .88); }
-body.navmax #top > :not(#navMini) { display: none !important; }
+body.navmax #top > :not(#navMini):not(#navWx) { display: none !important; }
 body.navmax #sheet { display: none; }
 body.navmax #camBadge { bottom: calc(16px + env(safe-area-inset-bottom)); }
 body.navmax #recenterBtn { bottom: calc(16px + env(safe-area-inset-bottom)); }
@@ -323,3 +323,10 @@ body.map-dark .leaflet-container { background: #1b1f27; }
 #optBox > summary::after { content: ' ▸'; }
 #optBox[open] > summary::after { content: ' ▾'; }
 #navMini .mi b .unit { font-size: 20px; margin-left: 3px; font-weight: 600; }
+/* 導航中：目的地天氣（溫度、降雨、風力） */
+#navWx { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 5px 10px; background: #0b1220; border: 1px solid var(--line); border-radius: 12px; font-size: 18px; white-space: nowrap; overflow: hidden; }
+#navWx[hidden], body:not(.navmax) #navWx { display: none; }
+#navWx .lbl { font-size: 13px; color: #94a3b8; flex: none; }
+#navWx .wv { flex: 1; text-align: center; }
+#navWx b { font-size: 22px; }
+#navWx .rain b { color: #60a5fa; }

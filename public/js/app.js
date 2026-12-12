@@ -364,6 +364,7 @@ async function refreshWeather() {
       if (r) arr.textContent = `🕗 ${fmtClock(arrive)} 抵達`;
       S.wxDest = at;
       S.wxDestArrive = r ? arrive : null;
+      drawNavWx();
     } catch {
       $('wxDest').querySelector('.val').textContent = '天氣暫時無法取得';
     }
@@ -371,6 +372,17 @@ async function refreshWeather() {
 }
 setInterval(refreshWeather, CONFIG.weatherRefreshMs);
 
+/** 導航畫面上方：目的地抵達時的溫度、降雨、風力 */
+function drawNavWx() {
+  const box = $('navWx');
+  const w = S.wxDest;
+  box.hidden = !S.nav || !w;
+  if (box.hidden) return;
+  // 下雨時顯示雨量；沒下雨時顯示降雨機率（兩個都放會超出螢幕寬度）
+  const rain = w.rain > 0 ? `<b>${w.rain}</b>mm` : '<b>無雨</b>';
+  const prob = !(w.rain > 0) && Number.isFinite(w.precipProb) ? ` ${w.precipProb}%` : '';
+  box.innerHTML = `<span class="lbl">目的地<br>抵達時</span><span class="wv">🌡️ <b>${w.temp}°C</b></span><span class="wv rain">☔ ${rain}${prob}</span><span class="wv">💨 <b>${w.wind}</b>km/h</span>`;
+}
 /** 開始導航時念一次天氣（出發地＋目的地抵達時） */
 async function announceWeather() {
   const n = S.nav;
@@ -1406,6 +1418,7 @@ async function startNav(sim) {
   // 導航畫面：地圖最大化，只留預計抵達時間與剩餘距離（加上語音、結束兩個小按鈕）
   document.body.classList.add('navmax');
   $('navMini').hidden = false;
+  drawNavWx();
   $('miniEta').textContent = '—';
   $('miniDist').innerHTML = bigDist(S.active.raw.distance);
   if (sim) {
@@ -1462,6 +1475,7 @@ function stopNav({ keepSpeech = false } = {}) {
   $('top').querySelectorAll('.row').forEach((el) => (el.hidden = false));
   document.body.classList.remove('navmax');
   $('navMini').hidden = true;
+  $('navWx').hidden = true;
   if (updatePending) setTimeout(checkUpdate, 3000); // 導航中有新版：結束後更新
   $('stopPick').hidden = true;
   S.stops = [];
@@ -2158,4 +2172,4 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--top-h', `
 loadStatus();
 startGeolocation();
 updateButtons();
-window.__f14 = { S, map, drawRoutes, setJetSweep }; // 除錯用
+window.__f14 = { S, map, drawRoutes, setJetSweep, drawNavWx }; // 除錯用
