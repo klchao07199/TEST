@@ -77,16 +77,36 @@ export async function fetchRoutes(points, { alternatives = 3, bearings = null } 
 //    門牌查不到 → 先帶到那條路（標示「門牌查不到」，可再用地圖選點微調）
 // 2. 地標、店名（中友百貨、逢甲夜市）：Photon（OpenStreetMap 資料，中文店名找得比 Nominatim 準）
 // 3. 都沒有 → Nominatim 一般搜尋
-// 手機直接查失敗（例如 iCloud 私密轉送的共用網路被限流、服務忙碌）→ 改經過 F14 後端再查一次
+// 手機直連查詢服務失敗過（iCloud 私密轉送、電信網路被限流）→ 10 分鐘內直接走本站備援，不再白等
+let directBadUntil = 0;
 async function geoJSON(src, base, params, opt = {}) {
   const qs = params instanceof URLSearchParams ? params : new URLSearchParams(params);
-  try {
-    return await getJSON(`${base}?${qs}`, opt);
-  } catch (e) {
-    const p = new URLSearchParams(qs);
-    p.set('src', src);
-    return getJSON(`api/geo?${p}`, { ...opt, timeout: Math.max(opt.timeout ?? 15000, 12000) });
-  }
+  const p = new URLSearchParams(qs);
+  p.set('src', src);
+  const viaProxy = () => getJSON(`api/geo?${p}`, { ...opt, timeout: 12000 });
+  if (Date.now() < directBadUntil) return viaProxy();
+  // 先直連；2.5 秒沒回應就同時走備援，誰先成功用誰（不會再等 15 秒逾時才換）
+  return new Promise((resolve, reject) => {
+    let done = false;
+    let fails = 0;
+    let proxyStarted = false;
+    const ok = (j) => !done && ((done = true), resolve(j));
+    const bad = (e) => {
+      if (done) return;
+      if (++fails >= (proxyStarted ? 2 : 1) && proxyStarted) return reject(e);
+      if (!proxyStarted) startProxy();
+    };
+    const startProxy = () => {
+      if (proxyStarted || done) return;
+      proxyStarted = true;
+      viaProxy().then(ok, bad);
+    };
+    getJSON(`${base}?${qs}`, { ...opt, timeout: 8000 }).then(ok, (e) => {
+      directBadUntil = Date.now() + 10 * 60_000;
+      bad(e);
+    });
+    setTimeout(startProxy, 2500);
+  });
 }
 const NOMI_GAP_MS = 1100; // Nominatim 規定每秒最多 1 次
 let lastNomi = 0;
