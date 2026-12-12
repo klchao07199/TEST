@@ -107,6 +107,7 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
     - 去掉開頭的郵遞區號（後面接縣市名才算）。
     - 拆出村、里、鄰。
     - 縣市簡寫補全（`expandShortCounty`：彰化→彰化縣…；新竹、嘉義分縣和市，不猜）。
+    - 中文門牌數字（v80，`cnNum`）：巷、弄、號、樓、鄰、之 前後的「二八」「二十八」「一百一十」轉成阿拉伯數字；「三段」不動。語音輸入常出現。
   - **沒寫縣市**：不能送出 `city=undefined`（之前就是這樣「旭光路190號」永遠找不到）；結果依離使用者遠近排序。
   - **嚴格比對**：Nominatim 結果要路名相同、鄉鎮區相同（`inDistrict`）、門牌主號相同（`houseNo`）才算找到。之前會把員林的地址給到花壇、羅東的給到冬山。
   - **地圖沒有那個門牌**：用 Overpass 抓同鄉鎮同一條路已登錄的門牌，`locateHouse` 依同側單雙號內插，標「依附近 X、Y 號推算」。
@@ -118,6 +119,7 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
   - 0 秒：直連 OSRM。
   - 3 秒（或失敗）：直連 FOSSGIS（`routing.openstreetmap.de/routed-car`，CORS 開放）。
   - 6 秒（或前兩條都失敗）：經網站轉送 `/api/route?p=`（worker／server.js，`ROUTE_PATH` 只接受路線查詢格式，不儲存）。
+  - 導航引擎回 NoRoute（點被對到不相連的小路）→ `mainRoutes` 把終點、起點往四周挪約 150 m 再試，成功會提示（v80）。
   - 三條都失敗才報錯，訊息一律中文（`routeError`、app.js 的 `zhError`）。不可再出現 iPhone 的英文「Fetch is aborted」。
 
 ## 五、各種螢幕尺寸：整體等比例縮放（v78 起）
