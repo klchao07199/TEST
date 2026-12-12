@@ -114,7 +114,11 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
     - Cloudflare 連 overpass-api.de 會被拒（521），`_worker.js` 的 `overpassFetch` 會改試其他站，但常逾時。
     - 推算也失敗時，帶到該鄉鎮的那條路。
   - **Google 地圖連結**：短網址由 `/api/gmaps` 只讀 302 跳轉位置。只有地名沒座標時，列出搜尋結果讓使用者選。
-- **路線備援**：`fetchRoutes` 先問 OSRM，5 秒沒回應或失敗就同時問 `routing.openstreetmap.de/routed-car`（FOSSGIS，CORS 開放），先成功的用。
+- **路線備援（v79）**：`fetchRoutes` 三條路互相補位，誰先成功用誰。
+  - 0 秒：直連 OSRM。
+  - 3 秒（或失敗）：直連 FOSSGIS（`routing.openstreetmap.de/routed-car`，CORS 開放）。
+  - 6 秒（或前兩條都失敗）：經網站轉送 `/api/route?p=`（worker／server.js，`ROUTE_PATH` 只接受路線查詢格式，不儲存）。
+  - 三條都失敗才報錯，訊息一律中文（`routeError`、app.js 的 `zhError`）。不可再出現 iPhone 的英文「Fetch is aborted」。
 
 ## 五、各種螢幕尺寸：整體等比例縮放（v78 起）
 
@@ -177,7 +181,8 @@ description: 修改、測試、上線、備份 F14 台灣汽車導航 PWA（http
    | `stall.cjs [網址]` | 模擬 iPhone 的 GPS 追蹤停止回報，看能不能自己接回。 |
    | `rotate.cjs [網址]` | 轉橫再轉直，並模擬 Leaflet 記錯尺寸，看飛機能否回到中央。 |
    | `move.cjs saab\|f14 [網址]` | 真實導航時位置移動，飛機和地圖是否跟著走。 |
-   | `pop.cjs 網址` | 地圖小視窗的按鈕點不點得到。 |
+   | `routehang.cjs 網址 normal directhang allhang` | 花蓮規劃；直連路線伺服器全卡住時要走 /api/route 成功；全部卡住要出現中文錯誤。容器連路線伺服器常被重置，本機轉送會 502，以線上測為準。 |
+| `pop.cjs 網址` | 地圖小視窗的按鈕點不點得到。 |
 
 5. 常要擋掉或假造的服務：
    - `open-meteo`（容器常被 429）。
