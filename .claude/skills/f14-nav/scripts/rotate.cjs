@@ -1,0 +1,32 @@
+const { chromium, devices } = require('playwright');
+(async () => {
+  const url = process.argv[2] || 'http://localhost:8787/';
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ ...devices['iPhone 11 Pro Max'], viewport: { width: 414, height: 896 }, geolocation: { latitude: 24.1373, longitude: 120.6853 }, permissions: ['geolocation'], proxy: { server: process.env.HTTPS_PROXY, bypass: 'localhost,127.0.0.1' } });
+  await ctx.addInitScript(() => { localStorage.setItem('f14-install-tip', '1'); speechSynthesis.speak = () => {}; });
+  const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+  await p.route(/open-meteo|overpass|api\/osm|tisvcloud|raw\/fw/, (r) => r.fulfill({ status: 503, body: '' }));
+  await p.route(/photon/, (r) => r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ features: [{ geometry: { coordinates: [120.6467, 24.1789] }, properties: { name: '逢甲', city: '台中市', countrycode: 'TW' } }] }) }));
+  await p.goto(url); await p.waitForTimeout(2500);
+  await p.fill('#dest', '逢甲'); await p.press('#dest', 'Enter'); await p.waitForSelector('#results li .gname'); await p.click('#results li');
+  await p.click('#planBtn'); await p.waitForFunction(() => !document.querySelector('#navBtn').disabled, null, { timeout: 40000 });
+  await p.click('#routeList .route'); await p.waitForTimeout(2500);
+  const coords = await p.evaluate(() => window.__f14.S.active.index.coords);
+  const where = (tag) => p.evaluate((tag) => {
+    const r = document.querySelector('.me-nav').getBoundingClientRect(); const m = window.__f14.map; const s = m.getSize();
+    const top = document.getElementById('top').offsetHeight;
+    return `${tag}: 飛機中心 ${Math.round(r.x + r.width / 2)},${Math.round(r.y + r.height / 2)}  畫面 ${innerWidth}x${innerHeight}  地圖認為 ${s.x}x${s.y}  應在 ${Math.round(s.x / 2)},${Math.round((top + s.y) / 2)}`;
+  }, tag);
+  let i = 1;
+  const move = async () => { const c = coords[Math.min(coords.length - 1, (i++) * 6)]; await ctx.setGeolocation({ latitude: c[1], longitude: c[0], accuracy: 5 }); await p.waitForTimeout(1500); };
+  await move(); console.log(await where('直立'));
+  await p.screenshot({ path: 'rot-1.png' });
+  await p.setViewportSize({ width: 896, height: 414 }); await p.waitForTimeout(800); await move(); console.log(await where('橫放'));
+  await p.screenshot({ path: 'rot-2.png' });
+  await p.setViewportSize({ width: 414, height: 896 }); await p.waitForTimeout(800); await p.evaluate(() => { const m = window.__f14.map; m._size = L.point(896, 414); m._sizeChanged = false; }); console.log(await where('轉回直立（模擬 iPhone 記錯尺寸）'));
+  await move(); console.log(await where('轉回後 GPS 更新1'));
+  await move(); console.log(await where('轉回後 GPS 更新2'));
+  await p.screenshot({ path: 'rot-3.png' });
+  console.log('錯誤', errs.length ? errs : '無');
+  await b.close();
+})();
